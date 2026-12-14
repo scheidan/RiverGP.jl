@@ -1,31 +1,42 @@
-# Resolve coordinates against this network even if a Site was created elsewhere.
-# Flat input rows retain the named-tuple coordinate used by existing mean functions.
-function position(network::RiverNetwork, row)
-    flat = hasproperty(row, :reach) && hasproperty(row, :km)
-    x = !flat && hasproperty(row, :site) ? row.site : row
-    hasproperty(x, :reach) && hasproperty(x, :km) ||
-        throw(ArgumentError("a river position requires a Site or reach and km fields"))
-    reach = get(network.reaches, x.reach, nothing)
-    isnothing(reach) && throw(ArgumentError("unknown reach $(x.reach)"))
-    site = Site(reach, x.km; name=x isa Site ? x.name : nothing)
-    return x isa Site ? site : (; site.reach, site.km)
+"""
+    Source(site::Site, kernel)
+    Source(; site, kernel)
+
+Add an independent contribution to discharge at a [`Site`](@ref), such as a
+headwater or lateral inflow. The KernelFunctions.jl kernel gives the temporal
+covariance at that site. Its inputs are times in hours and its output is in
+(m³/s)². For a unit-variance correlation kernel, multiply by the source variance.
+
+For example, `Source(Site(upper, 0), 4.0 * ExponentialKernel())` puts a source
+with a standard deviation of 2 m³/s at the head of `upper`. Pass a vector of
+sources to [`RiverModel`](@ref) or [`RiverKernel`](@ref).
+"""
+struct Source{S<:Site,K<:KernelFunctions.Kernel}
+    site::S
+    kernel::K
+
+    function Source(site::Site, kernel)
+        kernel isa KernelFunctions.Kernel || throw(ArgumentError("source on $(site.reach) needs a temporal kernel"))
+        new{typeof(site),typeof(kernel)}(site, kernel)
+    end
 end
+
+Source(; site, kernel) = Source(site, kernel)
+
+Base.show(io::IO, source::Source) = print(io, "Source(", source.site, ", ", source.kernel, ")")
 
 """
     RiverKernel(reaches, sources; n_delays=32)
+    RiverKernel(; network, sources, n_delays=32)
     k(a, b)
 
 Construct the covariance kernel `k` for true discharge.
 
 - `reaches` is a [`RiverNetwork`](@ref) or a vector of [`Reach`](@ref) objects.
-- `sources` is a vector of named tuples with fields `site` (a [`Site`](@ref))
-  and `kernel`, or `reach`, `km`, and `kernel`. Each entry is an independent
-  flow source. Its KernelFunctions.jl temporal covariance takes times in hours
-  and includes the source variance in (m³/s)².
+- `sources` is a vector of [`Source`](@ref) objects.
 
-Call `k(a, b)` with points such as `(site=Site(main_reach, 2), hour=1.0)`
-or `(reach=:main, km=2.0, hour=1.0)`.
-`km` runs from zero at the upstream end to `length_km` at the downstream end.
+Call `k(a, b)` with [`Target`](@ref), [`Observation`](@ref), or [`Prediction`](@ref)
+objects. Only their sites and times enter the covariance.
 The result is the covariance in (m³/s)² of the two true discharges. In
 particular, `k(a, a)` is the prior variance at `a`. The kernel also works
 with `KernelFunctions.kernelmatrix`.
@@ -41,25 +52,22 @@ struct RiverKernel{R,S,C} <: KernelFunctions.Kernel
     cache_lock::ReentrantLock
 end
 
-function RiverKernel(reaches, sources; n_delays=32)
+function RiverKernel(reaches, sources::AbstractVector{<:Source}; n_delays=32)
     n_delays isa Integer && n_delays > 0 || throw(ArgumentError("n_delays must be a positive integer"))
     network = reaches isa RiverNetwork ? reaches : RiverNetwork(reaches)
-    rows = input_rows(sources, "source", (:kernel,))
-    src = map(rows) do row
-        site = position(network, row)
-        row.kernel isa KernelFunctions.Kernel || throw(ArgumentError("source on $(site.reach) needs a temporal kernel"))
-        (; site, row.kernel)
-    end
-    cache = Dict{Tuple{keytype(network.reaches), Float64}, Vector{Vector{Float64}}}()
+    src = [Source(position(network, s.site), s.kernel) for s in sources]
+    cache = Dict{Site, Vector{Vector{Float64}}}()
     return RiverKernel(network, src, n_delays, cache, ReentrantLock())
 end
 
-function delays_at(k::RiverKernel, x)
-    site = position(k.reaches, x)
+RiverKernel(; network, sources, n_delays=32) = RiverKernel(network, sources; n_delays)
+
+function delays_at(k::RiverKernel, x::RiverPoint)
+    site = position(k.reaches, x.site)
     # Routing depends on position alone. Cache the source responses once per
     # physical site so a new target can be queried after conditioning.
     lock(k.cache_lock) do
-        get!(k.delays, (site.reach, site.km)) do
+        get!(k.delays, site) do
             [source_delays(source.site, site, k.reaches, k.n_delays) for source in k.sources]
         end
     end
@@ -72,9 +80,9 @@ function source_covariance(kernel, ta, tb, da, db)
     return sum(kernel(ta - u, tb - v) for u in da, v in db) / (length(da) * length(db))
 end
 
-function (k::RiverKernel)(a, b)
+function (k::RiverKernel)(a::RiverPoint, b::RiverPoint)
     da, db = delays_at(k, a), delays_at(k, b)
     return sum(eachindex(k.sources); init=0.0) do i
-        source_covariance(k.sources[i].kernel, a.hour, b.hour, da[i], db[i])
+        source_covariance(k.sources[i].kernel, a.time, b.time, da[i], db[i])
     end
 end

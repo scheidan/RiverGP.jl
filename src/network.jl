@@ -1,26 +1,6 @@
-function input_rows(rows::AbstractVector, label, fields)
-    for (i, row) in enumerate(rows)
-        row isa NamedTuple || throw(ArgumentError("$label row $i must be a named tuple"))
-        for field in fields
-            hasproperty(row, field) || throw(ArgumentError("$label row $i is missing field $field"))
-        end
-    end
-    return rows
-end
-
-function index_rows(rows, label)
-    for row in rows
-        if ismissing(row.id) || isnothing(row.id)
-            throw(ArgumentError("$label ID must be present"))
-        end
-    end
-    result = Dict(row.id => row for row in rows)
-    length(result) == length(rows) || throw(ArgumentError("$label IDs must be unique"))
-    return result
-end
-
 """
     Reach(id; to, length_km, routing)
+    Reach(; id, to, length_km, routing)
 
 A channel segment directed from kilometre zero at its head to `length_km`
 at its downstream end. Supply a finite, positive length in kilometres and a
@@ -42,6 +22,8 @@ struct Reach{I,T}
     end
 end
 
+Reach(; id, to, length_km, routing) = Reach(id; to, length_km, routing)
+
 function Base.show(io::IO, r::Reach)
     print(io, "Reach(", repr(r.id), " → ", isnothing(r.to) ? "outlet" : repr(r.to),
           ", ", r.length_km, " km, ", r.routing, ")")
@@ -49,6 +31,7 @@ end
 
 """
     RiverNetwork(reaches)
+    RiverNetwork(; reaches)
 
 Connect a vector of [`Reach`](@ref) objects. At least one reach is required.
 IDs must be unique, and every downstream path must end at an outlet.
@@ -61,11 +44,14 @@ struct RiverNetwork{D<:AbstractDict}
 
     function RiverNetwork(rows::AbstractVector{<:Reach})
         isempty(rows) && throw(ArgumentError("at least one reach is required"))
-        reaches = index_rows(rows, "reach")
+        reaches = Dict(r.id => r for r in rows)
+        length(reaches) == length(rows) || throw(ArgumentError("reach IDs must be unique"))
         check_connections(reaches)
         new{typeof(reaches)}(reaches)
     end
 end
+
+RiverNetwork(; reaches) = RiverNetwork(reaches)
 
 function check_connections(reaches)
     # Check every branch, including those without gauges. Each completed
@@ -106,25 +92,44 @@ function Base.show(io::IO, ::MIME"text/plain", network::RiverNetwork)
 end
 
 """
-    Site(reach::Reach, km)
+    Site(reach::Reach, km; name=nothing)
+    Site(; reach, km, name=nothing)
 
-Locate a source, gauge, or prediction target `km` kilometres downstream of
-the reach head. Both endpoints are valid. A coordinate outside the reach raises an `ArgumentError`. The fields `reach` and `km` give
-the reach ID and distance. Sites with equal coordinates can serve as keys in
-a dictionary, for example to look up a site's mean discharge.
+Locate a source, reading, or target `km` kilometres downstream of the reach
+head. Both endpoints are valid. A coordinate outside the reach raises an
+`ArgumentError`. The fields `reach` and `km` give the reach ID and distance.
+An optional string or symbol supplies a display label, stored as a string in
+`site.name`. Sites at the same coordinates compare equal and share a dictionary
+key regardless of their names.
 """
 struct Site{I}
     reach::I
-    position::Float64
+    km::Float64
+    name::Union{String,Nothing}
 
-    function Site(r::Reach, km)
+    function Site(r::Reach, km; name::Union{AbstractString,Symbol,Nothing}=nothing)
         km isa Real && 0 <= km <= r.length_km ||
             throw(ArgumentError("position $km on reach $(r.id) must be in [0, $(r.length_km)] km"))
-        new{typeof(r.id)}(r.id, iszero(km) ? 0.0 : Float64(km))
+        label = isnothing(name) ? nothing : String(name)
+        new{typeof(r.id)}(r.id, iszero(km) ? 0.0 : Float64(km), label)
     end
 end
+
+Site(; reach, km, name=nothing) = Site(reach, km; name)
 
 Base.:(==)(a::Site, b::Site) = a.reach == b.reach && a.km == b.km
 Base.isequal(a::Site, b::Site) = isequal(a.reach, b.reach) && isequal(a.km, b.km)
 Base.hash(s::Site, h::UInt) = hash((s.reach, s.km), h)
-Base.show(io::IO, s::Site) = print(io, "Site(", repr(s.reach), ", ", s.km, " km)")
+function Base.show(io::IO, s::Site)
+    print(io, "Site(", repr(s.reach), ", ", s.km, " km")
+    isnothing(s.name) || print(io, ", name=", repr(s.name))
+    print(io, ")")
+end
+
+
+# A site may have been created on a reach from another network.
+function position(network::RiverNetwork, site::Site)
+    reach = get(network.reaches, site.reach, nothing)
+    isnothing(reach) && throw(ArgumentError("unknown reach $(site.reach)"))
+    return Site(reach, site.km; name=site.name)
+end
