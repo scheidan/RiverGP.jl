@@ -91,7 +91,7 @@ function source_delays(source, site, reaches, n)
         if name == site.reach && site.km < km
             return Float64[]
         end
-        distance = (name == site.reach ? site.km : reach.km) - km
+        distance = (name == site.reach ? site.km : reach.length_km) - km
         if distance > 0
             delays = route_delays(delays, travel_time(reach.routing, distance), n)
         end
