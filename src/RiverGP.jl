@@ -14,7 +14,7 @@ import Distributions: logpdf
 using Distributions: Gamma, InverseGaussian, quantile
 import KernelFunctions
 
-export Reach, Site, Source, Observation, Target, Prediction
+export Reach, Site, PointSource, DiffusiveSource, Observation, Target, Prediction
 export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverKernel, RiverModel
 export logpdf, condition, predict
 

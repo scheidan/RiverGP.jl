@@ -1,15 +1,16 @@
-function routed_mean(source::Source, time, delays)
-    isempty(delays) && return 0.0
-    source.mean isa Real && return source.mean
+function routed_mean(source::AbstractSource, time, response::SourceResponse)
+    iszero(response.mass) && return 0.0
+    source.mean isa Real && return response.mass * source.mean
     # Approximate ∫ μ(t − u) dG(u) with the same equally weighted delays as the covariance.
-    return sum(delay -> source.mean(time - delay), delays) / length(delays)
+    delays = response.delays
+    return response.mass * sum(delay -> source.mean(time - delay), delays) / length(delays)
 end
 
 function prior_mean(kernel, x)
-    delays = delays_at(kernel, x)
+    responses = responses_at(kernel, x)
     time = only(x.time)
-    inflow = sum(eachindex(delays); init=0.0) do i
-        routed_mean(kernel.sources[i], time, delays[i])
+    inflow = sum(eachindex(responses); init=0.0) do i
+        routed_mean(kernel.sources[i], time, responses[i])
     end
     total = Float64(inflow)
     isfinite(total) || throw(ArgumentError("mean discharge must be finite"))

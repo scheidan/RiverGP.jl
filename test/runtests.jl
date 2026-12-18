@@ -2,7 +2,7 @@ using Test
 import Distributions
 using Distributions: cdf
 using Statistics: mean, var
-using KernelFunctions: ExponentialKernel, with_lengthscale, kernelmatrix
+using KernelFunctions: ConstantKernel, ExponentialKernel, with_lengthscale, kernelmatrix
 using LinearAlgebra: Symmetric, eigmin
 
 using RiverGP
@@ -22,7 +22,7 @@ using RiverGP: travel_time, route_delays, source_delays
                  :junction => Site(outlet, 0), :downstream => Site(outlet, 1))
     ca = 4.0 * with_lengthscale(ExponentialKernel(), 1.0)
     cb = 9.0 * with_lengthscale(ExponentialKernel(), 3.0)
-    sources = [Source(site=sites[:a], kernel=ca), Source(site=sites[:b], kernel=cb)]
+    sources = [PointSource(site=sites[:a], kernel=ca), PointSource(site=sites[:b], kernel=cb)]
     n = 32
     k = RiverKernel(reaches, sources; n_delay=n)
     delays = [-log1p(-(i - 0.5) / n) for i in 1:n]
@@ -48,7 +48,7 @@ using RiverGP: travel_time, route_delays, source_delays
 
     # A time-varying lateral inflow and a constant tributary mean add at the junction.
     pulse(t) = 6.0 * exp(-t^2)
-    inflows = [Source(sites[:a], pulse, ca), Source(site=sites[:b], mean=8.0, kernel=cb)]
+    inflows = [PointSource(sites[:a], pulse, ca), PointSource(site=sites[:b], mean=8.0, kernel=cb)]
     model = RiverModel(reaches, inflows; n_delay=n)
     @test kernelmatrix(RiverKernel(model), inputs) ≈ K
     # Observing the source at its prior mean isolates the routed mean in predictions.
@@ -68,12 +68,83 @@ using RiverGP: travel_time, route_delays, source_delays
     refit = condition(model, [Observation(sites[:a], [0], [pulse(0)], 0.5)])
     @test only(predict(refit, [at(:b, 0)])).mean == 0
     for invalid in (Inf, NaN, missing)
-        @test_throws ArgumentError Source(sites[:a], invalid, ca)
+        @test_throws ArgumentError PointSource(sites[:a], invalid, ca)
     end
-    bad_model = RiverModel(reaches, [Source(sites[:a], t -> Inf, ca)])
+    bad_model = RiverModel(reaches, [PointSource(sites[:a], t -> Inf, ca)])
     @test_throws ArgumentError condition(bad_model, [Observation(sites[:a], [0], [10], 0.5)])
     for unsupported in (identity, Gamma(1, 1), 1.0)
         @test_throws ArgumentError Reach(:unused; length_km=1.0, to=nothing, routing=unsupported)
+    end
+end
+
+@testset "Spatially uniform lateral inflow" begin
+    routing = FixedSpeed(speed_kmh=2)
+    upper = Reach(:upper; to=:lower, length_km=4, routing)
+    other = Reach(:other; to=:lower, length_km=3, routing)
+    lower = Reach(:lower; to=nothing, length_km=3, routing)
+    reaches = [upper, other, lower]
+    head, mid, tail = Site.(Ref(upper), [0, 2, 4])
+    downstream, branch = Site(lower, 2), Site(other, 1)
+    inputs = [Target(s, [0]) for s in (head, mid, tail, downstream, branch)]
+
+    # One random rate per kilometre, perfectly correlated in space and time.
+    # Its covariance scales with the product of the two contributing lengths.
+    rate = ConstantKernel()
+    lateral = DiffusiveSource(upper, 0.5, rate)
+    lengths = [0., 2., 4., 4., 0.]
+    for n in (1, 8)
+        model = RiverModel(reaches, [lateral]; n_delay=n)
+        @test kernelmatrix(RiverKernel(model), inputs) ≈ lengths * lengths'
+        fit = condition(model, [Observation(mid, [0], [1], 0.5)])
+        @test [p.mean for p in predict(fit, inputs)] ≈ 0.5 .* lengths
+    end
+
+    # A point inflow and a distributed inflow remain independent even if
+    # they use the same kernel. Their means and covariances add.
+    point = PointSource(head, 3.0, rate)
+    mixed = RiverModel(reaches, [point, lateral])
+    obs = [Observation(mid, [0], [6], 0.5)]
+    @test logpdf(mixed, obs) ≈ Distributions.logpdf(Distributions.Normal(4, sqrt(5.25)), 6)
+    p = only(predict(condition(mixed, obs), [Target(downstream, [1])]))
+    @test p.mean ≈ 5 + 9 * 2 / 5.25
+    @test p.sd^2 ≈ 17 - 9^2 / 5.25
+
+    # At fixed speed c, integrate the rate over delays from 0 to T = x/c.
+    # For exp(-|t-t'|), the double integral is 2c²(T - 1 + exp(-T)).
+    varying = DiffusiveSource(reach=upper, mean=t -> 2 + t, kernel=ExponentialKernel())
+    model = RiverModel(reaches, [varying]; n_delay=64)
+    k = RiverKernel(model)
+    a, b = Target(tail, [2]), Target(downstream, [3])
+    @test k(a, a) ≈ 8 * (1 + exp(-2)) rtol=0.001
+    @test k(a, b) ≈ k(a, a)
+    fit = condition(model, [Observation(head, [0], [0], 0.5)])
+    @test [p.mean for p in predict(fit, [Target(mid, [2]), a, b])] ≈ [7, 12, 12]
+
+    @test DiffusiveSource(upper, rate).mean == 0
+    @test_throws ArgumentError DiffusiveSource(upper, Inf, rate)
+    @test_throws ArgumentError DiffusiveSource(upper, 0.5, nothing)
+    @test_throws ArgumentError RiverModel([other, lower], [lateral])
+end
+
+@testset "Distributed travel times for lateral inflow" begin
+    for routing in (GammaRouting(speed_kmh=2, scale_h=0.25),
+                    AdvectionDiffusion(speed_kmh=2, diffusivity_km2_h=1))
+        upper = Reach(:upper; to=:lower, length_km=4, routing)
+        lower = Reach(:lower; to=nothing, length_km=2, routing)
+        source = DiffusiveSource(upper, t -> 2 + t, ExponentialKernel())
+        model = RiverModel([upper, lower], [source]; n_delay=64)
+        inputs = [Target(s, [t]) for s in (Site(upper, 2), Site(upper, 4),
+                  Site(lower, 0), Site(lower, 2)) for t in (2, 3)]
+        K = kernelmatrix(RiverKernel(model), inputs)
+        @test K ≈ K'
+        @test eigmin(Symmetric(K)) >= -1e-10
+        @test K[3, :] ≈ K[5, :]  # Same inflow on both sides of the junction.
+        @test 0 < K[8, 8] < K[3, 3] < 4^2
+        # The mean delay to the end of the source reach is one hour.
+        # Traversing the next reach adds one more hour on average.
+        fit = condition(model, [Observation(Site(upper, 0), [0], [0], 1)])
+        rows = predict(fit, inputs)
+        @test [rows[i].mean for i in (1, 3, 8)] ≈ [7, 12, 12] atol=0.05
     end
 end
 
@@ -100,7 +171,7 @@ end
     for model in (fixed, gamma, diffusion)
         a = Reach(:a; to=:b, length_km=2, routing=model)
         b = Reach(:b; to=nothing, length_km=3, routing=model)
-        split = source_delays(Site(a, 0), Site(b, 3), RiverModel([a, b], Source[]), 32)
+        split = source_delays(Site(a, 0), Site(b, 3), RiverModel([a, b], PointSource[]), 32)
         whole = route_delays([0.0], travel_time(model, 5.0), 32)
         for t in 0:0.25:4
             pulse(delays) = mean(exp(-abs(t - u)) for u in delays)
@@ -117,7 +188,7 @@ end
 @testset "Condition once and predict at new positions" begin
     # One hour downstream the target receives the same latent discharge as the gauge.
     reaches = [Reach("r"; to=nothing, length_km=5.0, routing=FixedSpeed(speed_kmh=2))]
-    sources = [Source(Site(only(reaches), 0), t -> 10.0 + t, 4.0 * ExponentialKernel())]
+    sources = [PointSource(Site(only(reaches), 0), t -> 10.0 + t, 4.0 * ExponentialKernel())]
     model = RiverModel(reaches, sources)
     station = Site(only(reaches), 0)
     readings = [Observation(station, [0], [14], 0.5)]
@@ -162,15 +233,15 @@ end
     reach(id, to; length_km=5) = Reach(id; to, length_km, routing)
     upper, lower = reach(:upper, :lower), reach(:lower, nothing; length_km=3)
     reaches = [upper, lower]
-    model = RiverModel(reaches, Source[])
+    model = RiverModel(reaches, PointSource[])
     @test !hasproperty(model, :kernel)
     @test model[:upper] === upper
     @test model.reaches[:upper] === upper
     @test isempty(model.sources)
     @test model.n_delay == 32
     n_delay = Int32(8)
-    @test RiverModel(reaches, Source[]; n_delay).n_delay == n_delay
-    @test_throws ArgumentError RiverModel(reaches, Source[]; n_delay=0)
+    @test RiverModel(reaches, PointSource[]; n_delay).n_delay == n_delay
+    @test_throws ArgumentError RiverModel(reaches, PointSource[]; n_delay=0)
     @test Set(r.id for r in model) == Set([:upper, :lower])
     @test repr(model) == "RiverModel(2 reaches, 1 outlet)"
     @test occursin(":upper → :lower", repr(MIME"text/plain"(), model))
@@ -178,11 +249,11 @@ end
     @test occursin("5.0 km", repr(Site(upper, 5)))
     @test reach(:outlet, missing).to === nothing
 
-    @test isempty(RiverModel(Reach[], Source[]))
-    @test_throws ArgumentError RiverModel([upper, lower, lower], Source[])
-    @test_throws ArgumentError RiverModel([upper], Source[])
-    @test_throws ArgumentError RiverModel([lower, reach(:self, :self)], Source[])
-    @test_throws ArgumentError RiverModel([lower, reach(:a, :b), reach(:b, :a)], Source[])
+    @test isempty(RiverModel(Reach[], PointSource[]))
+    @test_throws ArgumentError RiverModel([upper, lower, lower], PointSource[])
+    @test_throws ArgumentError RiverModel([upper], PointSource[])
+    @test_throws ArgumentError RiverModel([lower, reach(:self, :self)], PointSource[])
+    @test_throws ArgumentError RiverModel([lower, reach(:a, :b), reach(:b, :a)], PointSource[])
     @test_throws ArgumentError reach(missing, nothing)
     @test_throws ArgumentError Reach(:r; to=nothing, length_km=1, routing=identity)
     for bad in (0, -1, Inf, NaN)
@@ -193,7 +264,7 @@ end
     @test Site(upper, 5).km == upper.length_km
     @test !applicable(Site, model, :upper, 0)
     @test !applicable(Site, :upper, 0)
-    @test !applicable(RiverModel, (id=[:r], to=[nothing], length_km=[5], routing=[routing]), Source[])
+    @test !applicable(RiverModel, (id=[:r], to=[nothing], length_km=[5], routing=[routing]), PointSource[])
     for bad in (-0.1, 5.1, Inf, NaN, missing)
         @test_throws ArgumentError Site(upper, bad)
     end
@@ -207,10 +278,10 @@ end
     same_location = Site(upper, 4)
     @test same_location == gauge
     @test Dict(gauge => 10.0)[same_location] == 10.0
-    inflow = Source(source, 10.0, 4.0 * ExponentialKernel())
+    inflow = PointSource(source, 10.0, 4.0 * ExponentialKernel())
     @test inflow.site == source
     @test inflow.kernel(0.0, 0.0) ≈ 4.0
-    @test_throws ArgumentError Source(source, 4.0)
+    @test_throws ArgumentError PointSource(source, 4.0)
     model = RiverModel(reaches=reaches, sources=[inflow])
     obs = Observation(site=gauge, time=[0], discharge=[14], error_sd=0.5)
     readings = [obs]
@@ -230,7 +301,7 @@ end
     end
     @test Prediction(site=gauge, time=0, mean=10, sd=-1).sd == -1
     @test Observation(site=gauge, time=[0], discharge=[10], error_sd=-1).error_sd == -1
-    @test_throws ArgumentError Source(site=source, kernel=nothing)
+    @test_throws ArgumentError PointSource(site=source, kernel=nothing)
     @test_throws ArgumentError Site(reach=upper, km=6)
     @test row.site == target
     @test row.site.name == target.name
@@ -246,7 +317,7 @@ end
     @test row.sd ≈ sqrt(4 - 16/4.25)
 
     outside = Site(reach(:lower, nothing; length_km=10), 8)
-    @test_throws ArgumentError RiverKernel(reaches, [Source(outside, ExponentialKernel())])
+    @test_throws ArgumentError RiverKernel(reaches, [PointSource(outside, ExponentialKernel())])
     @test_throws ArgumentError predict(fit, [Target(outside, [0])])
     @test_throws ArgumentError condition(model, [Observation(outside, [0], [14], 0.5)])
 end
@@ -254,7 +325,7 @@ end
 @testset "Joint log likelihood of gauge readings" begin
     reach = Reach(:main; to=nothing, length_km=4, routing=FixedSpeed(speed_kmh=2))
     head, bridge = Site(reach, 0), Site(reach, 2)
-    source = Source(head, t -> 10.0 + t, 4.0 * ExponentialKernel())
+    source = PointSource(head, t -> 10.0 + t, 4.0 * ExponentialKernel())
     model = RiverModel([reach], [source])
 
     obs = Observation(head, [0], [12], 0.5)
@@ -278,7 +349,7 @@ end
 @testset "Gauge series and prediction time grids" begin
     reach = Reach(:main; to=nothing, length_km=4, routing=FixedSpeed(speed_kmh=2))
     head, bridge = Site(reach, 0), Site(reach, 2; name="Bridge")
-    model = RiverModel([reach], [Source(head, 10.0, ExponentialKernel())])
+    model = RiverModel([reach], [PointSource(head, 10.0, ExponentialKernel())])
     gauges = [Observation(head, 0:2, [11, 9, 14], 0.5),
               Observation(bridge, [1.5, 3], [13, 12], 0.2)]
     targets = [Target(bridge, [3, 1, 3]), Target(head, 0:1)]

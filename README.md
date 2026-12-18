@@ -30,8 +30,8 @@ r12 = Reach(:r12; to=:r11, length_km=5, routing=FixedSpeed(speed_kmh=5))
 r13 = Reach(:r13; to=:r11, length_km=6, routing=AdvectionDiffusion(speed_kmh=4, diffusivity_km2_h=2))
 
 sources = [
-    Source(Site(r12, 0), 5.0, 2.5^2 * with_lengthscale(ExponentialKernel(), 2.0)),
-    Source(Site(r13, 0), 3.0, 1.5^2 * with_lengthscale(Matern32Kernel(), 4.0)),
+    PointSource(Site(r12, 0), 5.0, 2.5^2 * with_lengthscale(ExponentialKernel(), 2.0)),
+    PointSource(Site(r13, 0), 3.0, 1.5^2 * with_lengthscale(Matern32Kernel(), 4.0)),
 ]
 model = RiverModel([r11, r12, r13], sources)
 
@@ -48,15 +48,13 @@ peak = argmax(p -> p.mean, predictions)
 
 The predicted mean discharge peaks at **17.91 m³/s at hour 6.5**, an hour and a half after the last reading. The posterior standard deviation at that time is 1.13 m³/s.
 
-
-
 ## Usage
 
 ### Define the network
 
 A `Reach` is a river segment with a unique ID, a finite positive length in kilometres, and a routing model. Set `to` to the ID of the next reach downstream. Several tributaries can flow into the same reach. Every downstream ID must refer to a reach in the model, and every path must end at an outlet (`to=nothing`).
 
-Use `Site(reach, km)` to locate a source, gauge, or prediction site. Measure distance along the channel from the upstream end of the reach. Both endpoints are valid, and the distance starts again at zero on each new reach. In the example, `Site(r11, 0)` is the confluence and `Site(r11, 8)` is the outlet.
+Use `Site(reach, km)` to locate a point source, gauge, or prediction site. Measure distance along the channel from the upstream end of the reach. Both endpoints are valid, and the distance starts again at zero on each new reach. In the example, `Site(r11, 0)` is the confluence and `Site(r11, 8)` is the outlet.
 
 You can give a site a display name, as in `gauge = Site(r11, 6; name="B")`. Access its name with `gauge.name`, its reach ID with `gauge.reach`, and its distance with `gauge.km`.
 
@@ -72,13 +70,25 @@ Choose one routing model per reach. All parameters must be finite and positive. 
 
 ### Specify the inflows
 
-Use `Source(site, mean, kernel)` for each independent inflow. Water can enter the network at the upstream end of a reach or anywhere along it. At a confluence, the incoming flows add together. A gauge reading can therefore inform predictions at other sites that share a source with the gauge.
+You can mix two types of inflow in one model. Each source is independent of the others, even when they use the same kernel. At a confluence, the incoming flows add together.
 
-**Mean discharge.** Supply the expected inflow in m³/s as a constant or a function of time in hours. Routing preserves a constant mean. For a time-varying mean, the model averages the values at `t - delay` over the possible travel times. These times can precede the first gauge reading.
+- `PointSource(site, mean, kernel)` adds water at a single location. Its mean and standard deviation are in m³/s. This constructor replaces `Source` and takes the same arguments.
+- `DiffusiveSource(reach, mean, kernel)` adds water uniformly along a reach. Its mean and standard deviation are in m³/s/km. At any given time, every kilometre receives the same inflow. Water entering farther upstream takes longer on average to reach a gauge.
 
-In the example, the two tributaries supply mean inflows of 5 and 3 m³/s, so the prior mean at gauge B is 8 m³/s. A site that receives no inflow from any source has a prior mean of zero.
+For either type, supply the mean as a constant or a function of time in hours. Routing evaluates the function at `t - delay`, which can precede the first gauge reading. Supply a KernelFunctions.jl temporal covariance kernel. For a standard deviation of σ, multiply a unit-variance kernel by σ².
 
-**Source variability.** Give each source a KernelFunctions.jl kernel that describes how its inflow varies over time. To specify a standard deviation of σ, multiply a unit-variance kernel by σ². For example, `2.0^2 * with_lengthscale(ExponentialKernel(), 3.0)` gives a standard deviation of 2 m³/s and a correlation that decays to 1/e after 3 hours.
+In the minimal example, the tributaries supply 5 and 3 m³/s on average. To add a uniform inflow along the 8 km of `r11`, extend the example with this code.
+
+```julia
+rate_kernel = 0.2^2 * with_lengthscale(ExponentialKernel(), 2.0)
+lateral = DiffusiveSource(r11, 0.5, rate_kernel)
+mixed = RiverModel([r11, r12, r13], [sources..., lateral])
+predictions = predict(condition(mixed, readings), targets)
+```
+
+Only the first 6 km contribute to gauge B. The new source adds 6 × 0.5 = 3 m³/s there, bringing the prior mean to 11 m³/s. At the outlet, the full reach contributes 4 m³/s, bringing the prior mean to 12 m³/s.
+
+RiverGP divides the contributing length into `n_delay` equal sections and routes each section's inflow from its midpoint. The covariance accounts for the shared temporal process across all sections.
 
 ### Add gauge readings and predict discharge
 
@@ -107,11 +117,12 @@ The constructors in the table also accept keyword arguments.
 |---|---|
 | `Reach(id; to, length_km, routing)` | A river segment with a downstream connection, length, and routing model. |
 | `Site(reach, km; name=nothing)` | A location on a reach with an optional display name. |
-| `Source(site, mean, kernel)` | An independent inflow with a mean and a temporal covariance kernel. Use `Source(site, kernel)` for a mean of zero. |
+| `PointSource(site, mean, kernel)` | An inflow at one site, with mean in m³/s and covariance in (m³/s)². Use `PointSource(site, kernel)` for a mean of zero. |
+| `DiffusiveSource(reach, mean, kernel)` | A uniform inflow along a reach, with mean in m³/s/km and covariance in (m³/s/km)². Use `DiffusiveSource(reach, kernel)` for a mean of zero. |
 | `Observation(site, time, discharge, error_sd)` | A series of gauge readings with a common standard deviation for measurement error. |
 | `Target(site, time)` | A request for discharge estimates at one site and one or more times. |
 | `Prediction(site, time, mean, sd)` | The posterior mean and standard deviation of true discharge at one site and time. |
-| `RiverModel(reaches, sources; n_delay=32)` | A prior model for discharge. The positive integer `n_delay` sets the number of delays used to approximate a travel-time distribution. Increase it to check how sensitive predictions are to the approximation. |
+| `RiverModel(reaches, sources; n_delay=32)` | A prior model for discharge. The positive integer `n_delay` sets the number of delays per travel-time distribution and the number of sections per uniform inflow. Increase it to check how sensitive predictions are to the approximation. |
 | `RiverGP.logpdf(model, readings)` | The joint log marginal likelihood of the gauge readings under the model. |
 | `RiverGP.condition(model, readings)` | A model conditioned on the gauge readings. |
 | `RiverGP.predict(fitted, targets)` | A vector of predictions with fields `site`, `time`, `mean`, and `sd`. |

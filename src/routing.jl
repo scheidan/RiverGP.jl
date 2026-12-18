@@ -72,16 +72,33 @@ function route_delays(incoming, delay::Real, n)
     return incoming .+ delay
 end
 
+# Reduce n² equally weighted arrivals to n by averaging equal-probability groups.
+function compress_delays!(arrivals, n)
+    sort!(arrivals)
+    return [sum(@view arrivals[i:(i + n - 1)]) / n for i in 1:n:length(arrivals)]
+end
+
+function combine_delays(incoming, delays, n)
+    length(incoming) == 1 && return only(incoming) .+ delays
+    length(delays) == 1 && return incoming .+ only(delays)
+    return compress_delays!(vec(incoming .+ transpose(delays)), n)
+end
+
 function route_delays(incoming, law::Union{Gamma,InverseGaussian}, n)
     delays = [quantile(law, (i - 0.5) / n) for i in 1:n]
-    if length(incoming) == 1
-        return only(incoming) .+ delays
-    end
+    return combine_delays(incoming, delays, n)
+end
 
-    # Convolve by adding all pairs of delays. Average equal-probability groups
-    # to keep the response at n delays as it travels through successive reaches.
-    arrivals = sort!(vec(incoming .+ transpose(delays)))
-    return [sum(@view arrivals[i:(i + n - 1)]) / n for i in 1:n:length(arrivals)]
+# Integrate over entry locations using the midpoint of each equal-length
+# interval. The contributing length scales this normalised response separately.
+function uniform_delays(routing::FixedSpeed, distance, n)
+    return [travel_time(routing, distance * ((i - 0.5) / n)) for i in 1:n]
+end
+
+function uniform_delays(routing::Union{GammaRouting,AdvectionDiffusion}, distance, n)
+    laws = [travel_time(routing, distance * ((i - 0.5) / n)) for i in 1:n]
+    arrivals = [quantile(law, (j - 0.5) / n) for law in laws for j in 1:n]
+    return compress_delays!(arrivals, n)
 end
 
 """

@@ -1,7 +1,20 @@
+abstract type AbstractSource end
+
+function source_mean(mean, kernel)
+    kernel isa KernelFunctions.Kernel || throw(ArgumentError("source needs a temporal kernel"))
+    if mean isa Real
+        mean = Float64(mean)
+        isfinite(mean) || throw(ArgumentError("source mean must be finite"))
+    elseif !applicable(mean, 0.0)
+        throw(ArgumentError("source mean must be a number or a function of time"))
+    end
+    return mean
+end
+
 """
-    Source(site::Site, mean, kernel)
-    Source(site::Site, kernel)
-    Source(; site, mean=0.0, kernel)
+    PointSource(site::Site, mean, kernel)
+    PointSource(site::Site, kernel)
+    PointSource(; site, mean=0.0, kernel)
 
 Define an independent inflow at a [`Site`](@ref), either at the start of a
 reach or along its length. Supply the mean inflow in m³/s as a finite number
@@ -12,47 +25,85 @@ The KernelFunctions.jl kernel takes two times in hours and returns the
 covariance of the inflow at those times in (m³/s)². To scale a unit-variance
 kernel, multiply it by the variance of the inflow.
 
-For example, `Source(Site(upper, 0), 10.0, 4.0 * ExponentialKernel())` defines
+For example, `PointSource(Site(upper, 0), 10.0, 4.0 * ExponentialKernel())` defines
 an inflow with a mean of 10 m³/s and a standard deviation of 2 m³/s at the
 upstream end of `upper`. Pass a vector of sources to [`RiverModel`](@ref) or
 [`RiverKernel`](@ref).
 """
-struct Source{S<:Site,M,K<:KernelFunctions.Kernel}
+struct PointSource{S<:Site,M,K<:KernelFunctions.Kernel} <: AbstractSource
     site::S
     mean::M
     kernel::K
 
-    function Source(site::Site, mean, kernel)
-        kernel isa KernelFunctions.Kernel || throw(ArgumentError("source on $(site.reach) needs a temporal kernel"))
-        if mean isa Real
-            mean = Float64(mean)
-            isfinite(mean) || throw(ArgumentError("source mean must be finite"))
-        elseif !applicable(mean, 0.0)
-            throw(ArgumentError("source mean at $site must be a number or a function of time"))
-        end
+    function PointSource(site::Site, mean, kernel)
+        mean = source_mean(mean, kernel)
         new{typeof(site),typeof(mean),typeof(kernel)}(site, mean, kernel)
     end
 end
 
-Source(site::Site, kernel) = Source(site, 0.0, kernel)
-Source(; site, mean=0.0, kernel) = Source(site, mean, kernel)
+PointSource(site::Site, kernel) = PointSource(site, 0.0, kernel)
+PointSource(; site, mean=0.0, kernel) = PointSource(site, mean, kernel)
 
-Base.show(io::IO, source::Source) = print(io, "Source(", source.site, ", ", source.mean, ", ", source.kernel, ")")
+Base.show(io::IO, source::PointSource) = print(io, "PointSource(", source.site, ", ", source.mean, ", ", source.kernel, ")")
+
+"""
+    DiffusiveSource(reach::Reach, mean, kernel)
+    DiffusiveSource(reach::Reach, kernel)
+    DiffusiveSource(; reach, mean=0.0, kernel)
+
+Define a lateral inflow distributed uniformly along a [`Reach`](@ref). Every
+kilometre receives the same realisation of one temporal Gaussian process.
+Different sources are independent.
+
+Supply the mean inflow per kilometre in m³/s/km as a finite number or a
+function of time in hours. The KernelFunctions.jl kernel gives the temporal
+covariance of this rate in (m³/s/km)². Omitting the mean sets it to zero.
+
+At a site `x` kilometres along the reach, water enters over the first `x`
+kilometres. Each contribution travels from its entry point to the site.
+Downstream reaches receive the contribution of the full source reach.
+For example, a constant mean of 0.5 m³/s/km adds 2 m³/s at kilometre 4.
+"""
+struct DiffusiveSource{R<:Reach,M,K<:KernelFunctions.Kernel} <: AbstractSource
+    reach::R
+    mean::M
+    kernel::K
+
+    function DiffusiveSource(reach::Reach, mean, kernel)
+        mean = source_mean(mean, kernel)
+        new{typeof(reach),typeof(mean),typeof(kernel)}(reach, mean, kernel)
+    end
+end
+
+DiffusiveSource(reach::Reach, kernel) = DiffusiveSource(reach, 0.0, kernel)
+DiffusiveSource(; reach, mean=0.0, kernel) = DiffusiveSource(reach, mean, kernel)
+
+Base.show(io::IO, s::DiffusiveSource) = print(io, "DiffusiveSource(", s.reach, ", ", s.mean, ", ", s.kernel, ")")
+
+model_source(reaches, s::PointSource) = PointSource(position(reaches, s.site), s.mean, s.kernel)
+
+function model_source(reaches, s::DiffusiveSource)
+    reach = get(reaches, s.reach.id, nothing)
+    isnothing(reach) && throw(ArgumentError("unknown reach $(s.reach.id)"))
+    return DiffusiveSource(reach, s.mean, s.kernel)
+end
 
 """
     RiverModel(reaches, sources; n_delay=32)
     RiverModel(; reaches, sources, n_delay=32)
 
 Define a Gaussian process prior for discharge from a vector of [`Reach`](@ref)
-objects and a vector of [`Source`](@ref) objects. Each reach must have a unique
+objects and a vector of [`PointSource`](@ref) or [`DiffusiveSource`](@ref) objects.
+Both types can occur in the same vector. Each reach must have a unique
 ID and each downstream path must end at an outlet. Use `model[id]` to look up
 a reach or iterate over `model` to visit all reaches.
 
 At each site, the prior mean is the sum of the mean inflows that reach it.
 The model uses the same travel times to calculate the mean and the covariance.
 The positive integer `n_delay` sets the number of delays used to approximate
-a travel-time distribution. Increase it to check how sensitive predictions
-are to this approximation.
+a travel-time distribution. For a diffusive source it also sets the number of
+intervals used to integrate over the contributing length. Increase it to
+check how sensitive predictions are to these approximations.
 
 [`condition`](@ref) builds the covariance kernel when you supply gauge readings.
 Use `RiverKernel(model)` to inspect the prior covariance directly.
@@ -63,7 +114,7 @@ Use `RiverKernel(model)` to inspect the prior covariance directly.
 using RiverGP, KernelFunctions
 
 main_reach = Reach(:main; to=nothing, length_km=5.0, routing=FixedSpeed(speed_kmh=2))
-sources = [Source(Site(main_reach, 0), 10.0, 4.0 * ExponentialKernel())]
+sources = [PointSource(Site(main_reach, 0), 10.0, 4.0 * ExponentialKernel())]
 model = RiverModel([main_reach], sources)
 ```
 """
@@ -72,12 +123,12 @@ struct RiverModel{R<:AbstractDict,S<:AbstractVector}
     sources::S
     n_delay::Int
 
-    function RiverModel(reaches::AbstractVector{<:Reach}, sources::AbstractVector{<:Source}; n_delay=32)
+    function RiverModel(reaches::AbstractVector{<:Reach}, sources::AbstractVector{<:AbstractSource}; n_delay=32)
         n_delay isa Integer && n_delay > 0 || throw(ArgumentError("n_delay must be a positive integer"))
         by_id = Dict(r.id => r for r in reaches)
         length(by_id) == length(reaches) || throw(ArgumentError("reach IDs must be unique"))
         check_connections(by_id)
-        src = [Source(position(by_id, s.site), s.mean, s.kernel) for s in sources]
+        src = [model_source(by_id, s) for s in sources]
         new{typeof(by_id),typeof(src)}(by_id, src, Int(n_delay))
     end
 end

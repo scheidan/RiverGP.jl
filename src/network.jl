@@ -52,7 +52,7 @@ end
     Site(reach::Reach, km; name=nothing)
     Site(; reach, km, name=nothing)
 
-Locate a source, gauge, or prediction site on a [`Reach`](@ref). Measure `km`
+Locate a point source, gauge, or prediction site on a [`Reach`](@ref). Measure `km`
 along the channel from the upstream end of the reach. Both endpoints are valid.
 A distance outside this range raises an `ArgumentError`.
 
