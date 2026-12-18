@@ -10,11 +10,13 @@ time in hours from a common starting point. Express discharge in m³/s.
 module RiverGP
 
 import AbstractGPs
+import Distributions: logpdf
 using Distributions: Gamma, InverseGaussian, quantile
 import KernelFunctions
 
 export Reach, Site, Source, Observation, Target, Prediction
-export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverKernel, RiverModel, condition, predict
+export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverKernel, RiverModel
+export logpdf, condition, predict
 
 include("routing.jl")
 include("network.jl")

@@ -251,6 +251,30 @@ end
     @test_throws ArgumentError condition(model, [Observation(outside, [0], [14], 0.5)])
 end
 
+@testset "Joint log likelihood of gauge readings" begin
+    reach = Reach(:main; to=nothing, length_km=4, routing=FixedSpeed(speed_kmh=2))
+    head, bridge = Site(reach, 0), Site(reach, 2)
+    source = Source(head, t -> 10.0 + t, 4.0 * ExponentialKernel())
+    model = RiverModel([reach], [source])
+
+    obs = Observation(head, [0], [12], 0.5)
+    @test logpdf(model, [obs]) ≈ Distributions.logpdf(Distributions.Normal(10, sqrt(4.25)), 12)
+
+    # At hour 1 the bridge sees the same source flow as the head at hour 0.
+    # Only the diagonal includes the independent measurement variances.
+    readings = [Observation(head, 0:1, [12, 9], 0.5), Observation(bridge, [1], [13], 1.0)]
+    c = 4 * exp(-1)
+    covariance = [4.25 c 4.0; c 4.25 c; 4.0 c 5.0]
+    expected = Distributions.MvNormal([10.0, 11.0, 10.0], covariance)
+    ll = Distributions.logpdf(expected, [12.0, 9.0, 13.0])
+    @test logpdf(model, readings) ≈ ll
+    @test logpdf(model, reverse(readings)) ≈ ll
+    @test_throws ArgumentError logpdf(model, Observation[])
+    @test_throws ArgumentError logpdf(model, [Observation(head, [0], [NaN], 0.5)])
+    pop!(readings[1].discharge)
+    @test_throws ArgumentError logpdf(model, readings)
+end
+
 @testset "Gauge series and prediction time grids" begin
     reach = Reach(:main; to=nothing, length_km=4, routing=FixedSpeed(speed_kmh=2))
     head, bridge = Site(reach, 0), Site(reach, 2; name="Bridge")

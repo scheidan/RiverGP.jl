@@ -40,12 +40,15 @@ readings = [Observation(gauge, 2:5, [8.0, 8.1, 8.0, 18.2], 0.6)]
 targets = [Target(Site(r11, 8), 5:0.25:8)]
 
 fitted = condition(model, readings)
+ll = logpdf(model, readings)  # ≈ -36.1361
 predictions = predict(fitted, targets)
 peak = argmax(p -> p.mean, predictions)
 (peak.time, peak.mean, peak.sd)
 ```
 
 The predicted mean discharge peaks at **17.91 m³/s at hour 6.5**, an hour and a half after the last reading. The posterior standard deviation at that time is 1.13 m³/s.
+
+
 
 ## Usage
 
@@ -109,6 +112,7 @@ The constructors in the table also accept keyword arguments.
 | `Target(site, time)` | A request for discharge estimates at one site and one or more times. |
 | `Prediction(site, time, mean, sd)` | The posterior mean and standard deviation of true discharge at one site and time. |
 | `RiverModel(reaches, sources; n_delay=32)` | A prior model for discharge. The positive integer `n_delay` sets the number of delays used to approximate a travel-time distribution. Increase it to check how sensitive predictions are to the approximation. |
+| `RiverGP.logpdf(model, readings)` | The joint log marginal likelihood of the gauge readings under the model. |
 | `RiverGP.condition(model, readings)` | A model conditioned on the gauge readings. |
 | `RiverGP.predict(fitted, targets)` | A vector of predictions with fields `site`, `time`, `mean`, and `sd`. |
 | `RiverKernel(model)` | The prior covariance kernel for true discharge. After conditioning, `fitted.kernel` gives you the prior kernel used for the fit. |

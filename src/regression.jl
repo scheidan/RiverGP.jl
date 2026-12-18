@@ -38,6 +38,40 @@ function prediction_sd(kernel, x, variance)
     return sqrt(variance)
 end
 
+function observation_gp(model, observations)
+    # Series can be edited after construction. Check each gauge before flattening
+    # so readings from different gauges cannot become misaligned.
+    for obs in observations
+        length(obs.time) == length(obs.discharge) || throw(ArgumentError("time and discharge at $(obs.site) must have the same length"))
+        all(isfinite, obs.discharge) || throw(ArgumentError("discharge at $(obs.site) must be finite"))
+    end
+    points = [Target(obs.site, [t]) for obs in observations for t in obs.time]
+    isempty(points) && throw(ArgumentError("at least one observation is required"))
+    discharge = [y for obs in observations for y in obs.discharge]
+    noise = [obs.error_sd^2 for obs in observations for _ in obs.time]
+
+    kernel = RiverKernel(model)
+    prior = AbstractGPs.GP(x -> prior_mean(kernel, x), kernel)
+    return kernel, prior(points, noise), discharge
+end
+
+"""
+    logpdf(model::RiverModel, observations::AbstractVector{<:Observation})
+
+Return the natural logarithm of the joint probability density of all gauge
+readings under `model`. This marginal likelihood integrates over the unknown
+true discharge and includes independent measurement errors with variance
+`error_sd^2` for each reading.
+
+Supply the same vector of [`Observation`](@ref) objects as for [`condition`](@ref),
+with at least one reading. The observation covariance must be positive definite.
+For example, duplicate readings with zero measurement error can make it singular.
+"""
+function logpdf(model::RiverModel, observations::AbstractVector{<:Observation})
+    _, fx, discharge = observation_gp(model, observations)
+    return AbstractGPs.logpdf(fx, discharge)
+end
+
 """
     condition(model::RiverModel, observations::AbstractVector{<:Observation})
 
@@ -50,21 +84,7 @@ for measurement error. The model assumes independent errors across readings.
 For a forecast, include only readings available when you issue it.
 """
 function condition(model::RiverModel, observations::AbstractVector{<:Observation})
-    # Series can be edited after construction. Check each gauge before flattening
-    # so readings from different gauges cannot become misaligned.
-    for obs in observations
-        length(obs.time) == length(obs.discharge) || throw(ArgumentError("time and discharge at $(obs.site) must have the same length"))
-        all(isfinite, obs.discharge) || throw(ArgumentError("discharge at $(obs.site) must be finite"))
-    end
-    points = [Target(obs.site, [t]) for obs in observations for t in obs.time]
-    isempty(points) && throw(ArgumentError("at least one observation is required"))
-    discharge = [y for obs in observations for y in obs.discharge]
-    noise = [obs.error_sd^2 for obs in observations for _ in obs.time]
-
-    # AbstractGPs takes variances and keeps the factorization for reuse.
-    kernel = RiverKernel(model)
-    prior = AbstractGPs.GP(x -> prior_mean(kernel, x), kernel)
-    fx = prior(points, noise)
+    kernel, fx, discharge = observation_gp(model, observations)
     return RiverPosterior(kernel, AbstractGPs.posterior(fx, discharge))
 end
 
