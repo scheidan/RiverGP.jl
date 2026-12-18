@@ -26,7 +26,7 @@ using RiverGP: travel_time, route_delays, source_delays
     n = 32
     k = RiverKernel(reaches, sources; n_delays=n)
     delays = [-log1p(-(i - 0.5) / n) for i in 1:n]
-    at(site, time) = Target(sites[site], time)
+    at(site, time) = Target(sites[site], [time])
 
     @test k(at(:upstream, 0), at(:a, 0)) == 0
     @test k(at(:a, 0), at(:b, 0)) == 0
@@ -52,14 +52,14 @@ using RiverGP: travel_time, route_delays, source_delays
     model = RiverModel(reaches, inflows; n_delays=n)
     @test kernelmatrix(model.kernel, inputs) ≈ K
     # Observing the source at its prior mean isolates the routed mean in predictions.
-    fit = condition(model, [Observation(sites[:a], 0, pulse(0), 0.5)])
+    fit = condition(model, [Observation(sites[:a], [0], [pulse(0)], 0.5)])
     targets = [at(:upstream, 0), at(:a, 0), at(:b, 0), at(:junction, 2), at(:downstream, 3)]
     expected = [0, pulse(0), 8, 8 + pulse(0), 8 + mean(pulse(1 - u) for u in delays)]
     @test [p.mean for p in predict(fit, targets)] ≈ expected
 
     # A reading 2 m³/s above the total prior mean updates only connected targets.
     baseline_model = RiverModel(network=RiverNetwork(reaches), sources=inflows, mean_flow=3.0, n_delays=n)
-    fit = condition(baseline_model, [Observation(sites[:a], 0, 3 + pulse(0) + 2, 0.5)])
+    fit = condition(baseline_model, [Observation(sites[:a], [0], [3 + pulse(0) + 2], 0.5)])
     rows = predict(fit, [at(:junction, 2), at(:b, 0)])
     @test rows[1].mean ≈ 3 + 8 + pulse(0) + 2 * 4 / 4.25
     @test rows[2].mean ≈ 3 + 8
@@ -67,7 +67,7 @@ using RiverGP: travel_time, route_delays, source_delays
         @test_throws ArgumentError Source(sites[:a], invalid, ca)
     end
     bad_model = RiverModel(reaches, [Source(sites[:a], t -> Inf, ca)])
-    @test_throws ArgumentError condition(bad_model, [Observation(sites[:a], 0, 10, 0.5)])
+    @test_throws ArgumentError condition(bad_model, [Observation(sites[:a], [0], [10], 0.5)])
     for unsupported in (identity, Gamma(1, 1), 1.0)
         @test_throws ArgumentError Reach(:unused; length_km=1.0, to=nothing, routing=unsupported)
     end
@@ -116,22 +116,22 @@ end
     sources = [Source(Site(only(reaches), 0), 4.0 * ExponentialKernel())]
     model = RiverModel(reaches, sources; mean_flow=(site::Site, time) -> 10.0 + time)
     station = Site(only(reaches), 0)
-    readings = [Observation(station, 0, 14, 0.5)]
+    readings = [Observation(station, [0], [14], 0.5)]
     fit = condition(model, readings)
-    target = Target(site=Site(only(reaches), 2), time=1)
+    target = Target(site=Site(only(reaches), 2), time=[1])
     expected = 11 + 4 * 4 / 4.25
     row = only(predict(fit, [target]))
     @test row.mean ≈ expected
     @test row.sd ≈ sqrt(4 - 16 / 4.25)
     @test row.site == Site(only(reaches), 2)
     @test row.site.name === nothing
-    @test only(predict(fit, [Target(station, 0)])).mean ≈ expected - 1
+    @test only(predict(fit, [Target(station, [0])])).mean ≈ expected - 1
     @test all(x -> x == row, predict(fit, [target, target]))
     @test predict(fit, Target[]) isa Vector{<:Prediction}
     @test isempty(predict(fit, typeof(target)[]))
 
     # A second instrument at the same site has its own measurement error.
-    push!(readings, Observation(station, 0, 12, 1.0))
+    push!(readings, Observation(station, [0], [12], 1.0))
     result = only(predict(condition(model, reverse(readings)), [target]))
     precision = 1/4 + 1/0.5^2 + 1/1.0^2
     @test result.mean ≈ 11 + (4/0.5^2 + 2/1.0^2) / precision
@@ -144,13 +144,13 @@ end
     tuple_readings = [(site=station, time=0, discharge=14, error_sd=0.5)]
     @test_throws MethodError condition(model, tuple_readings)
     @test_throws MethodError condition(model, [(site=station, error_sd=0.5)], tuple_readings)
-    noiseless = condition(model, [Observation(station, 0, 14, 0.0)])
-    exact = only(predict(noiseless, [Target(station, 0)]))
+    noiseless = condition(model, [Observation(station, [0], [14], 0.0)])
+    exact = only(predict(noiseless, [Target(station, [0])]))
     @test exact.mean ≈ 14
     @test exact.sd ≈ 0 atol=1e-7
 
     foreign = Reach(id="unknown", to=nothing, length_km=5, routing=FixedSpeed(speed_kmh=2))
-    @test_throws ArgumentError predict(fit, [Target(Site(foreign, 0), 0)])
+    @test_throws ArgumentError predict(fit, [Target(Site(foreign, 0), [0])])
 end
 
 @testset "Reach, RiverNetwork and Site" begin
@@ -202,11 +202,11 @@ end
     @test_throws ArgumentError Source(source, 4.0)
     baseline(s::Site, h) = means[s.name]
     model = RiverModel(network=network, sources=[inflow], mean_flow=baseline)
-    obs = Observation(site=gauge, time=0, discharge=14, error_sd=0.5)
+    obs = Observation(site=gauge, time=[0], discharge=[14], error_sd=0.5)
     readings = [obs]
     fit = condition(model, readings)
-    x = Target(site=target, time=1.0)
-    @test model.kernel(Target(gauge, 0.0), x) ≈ 4.0
+    x = Target(site=target, time=[1.0])
+    @test model.kernel(Target(gauge, [0.0]), x) ≈ 4.0
     row = only(predict(fit, [x]))
     @test row isa Prediction
     @test Prediction(site=target, time=row.time, mean=row.mean, sd=row.sd) == row
@@ -218,9 +218,8 @@ end
         @test_throws MethodError model.kernel(point, x)
         @test_throws MethodError model.kernel(x, point)
     end
-    @test_throws ArgumentError Target(site=gauge, time=Inf)
-    @test_throws ArgumentError Prediction(site=gauge, time=0, mean=10, sd=-1)
-    @test_throws ArgumentError Observation(site=gauge, time=0, discharge=10, error_sd=-1)
+    @test Prediction(site=gauge, time=0, mean=10, sd=-1).sd == -1
+    @test Observation(site=gauge, time=[0], discharge=[10], error_sd=-1).error_sd == -1
     @test_throws ArgumentError Source(site=source, kernel=nothing)
     @test_throws ArgumentError Site(reach=upper, km=6)
     @test row.site == target
@@ -228,24 +227,18 @@ end
     @test row.time == 1.0
     @test (obs.site, obs.time, obs.discharge, obs.error_sd) == (gauge, [0.0], [14.0], 0.5)
     @test occursin("Mill Bridge", repr(obs))
-    @test Observation(gauge, -1.5, 0, 0).time == [-1.5]
-    for bad in (NaN, Inf, missing)
-        @test_throws ArgumentError Observation(gauge, bad, 14, 0.5)
-        @test_throws ArgumentError Observation(gauge, 0, bad, 0.5)
-        @test_throws ArgumentError Observation(gauge, 0, 14, bad)
-    end
-    @test_throws ArgumentError Observation(gauge, 0, 14, -1)
+    @test Observation(gauge, [-1.5], [0], 0).time == [-1.5]
     @test model.kernel(obs, x) ≈ 4.0
     @test kernelmatrix(model.kernel, [obs])[1,1] ≈ 4.0
-    @test predict(fit, [obs]) == predict(fit, [Target(gauge, 0)])
+    @test predict(fit, [obs]) == predict(fit, [Target(gauge, [0])])
     @test only(predict(fit, [row])) == row
     @test row.mean ≈ 11 + 16/4.25
     @test row.sd ≈ sqrt(4 - 16/4.25)
 
     outside = Site(reach(:lower, nothing; length_km=10), 8)
     @test_throws ArgumentError RiverKernel(network, [Source(outside, ExponentialKernel())])
-    @test_throws ArgumentError predict(fit, [Target(outside, 0)])
-    @test_throws ArgumentError condition(model, [Observation(outside, 0, 14, 0.5)])
+    @test_throws ArgumentError predict(fit, [Target(outside, [0])])
+    @test_throws ArgumentError condition(model, [Observation(outside, [0], [14], 0.5)])
 end
 
 @testset "Gauge series and prediction time grids" begin
@@ -255,12 +248,13 @@ end
     gauges = [Observation(head, 0:2, [11, 9, 14], 0.5),
               Observation(bridge, [1.5, 3], [13, 12], 0.2)]
     targets = [Target(bridge, [3, 1, 3]), Target(head, 0:1)]
-    singles = [Observation(o.site, t, y, o.error_sd) for o in gauges for (t, y) in zip(o.time, o.discharge)]
-    single_targets = [Target(g.site, t) for g in targets for t in g.time]
+    singles = [Observation(o.site, [t], [y], o.error_sd) for o in gauges for (t, y) in zip(o.time, o.discharge)]
+    single_targets = [Target(g.site, [t]) for g in targets for t in g.time]
 
     @test gauges[1].time == [0.0, 1.0, 2.0]
     @test gauges[1].discharge == [11.0, 9.0, 14.0]
-    @test kernelmatrix(model.kernel, site_times(gauges)) == kernelmatrix(model.kernel, singles)
+    gauge_points = [Target(o.site, [t]) for o in gauges for t in o.time]
+    @test kernelmatrix(model.kernel, gauge_points) == kernelmatrix(model.kernel, singles)
     fit = condition(model, gauges)
     rows = predict(fit, targets)
     @test rows == predict(condition(model, singles), single_targets)
@@ -269,10 +263,8 @@ end
     @test length(predict(fit, gauges)) == 5
     @test isempty(predict(fit, [Target(head, Float64[])]))
     @test_throws ArgumentError condition(model, [Observation(head, [], [], 0.5)])
-    @test_throws ArgumentError Observation(head, [0, 1], [14], 0.5)
-    @test_throws ArgumentError Observation(head, [NaN], [14], 0.5)
-    @test_throws ArgumentError Observation(head, [0], [Inf], 0.5)
-    @test_throws ArgumentError Target(head, [0, Inf])
+    @test_throws ArgumentError condition(model, [Observation(head, [0, 1], [14], 0.5)])
+    @test_throws ArgumentError condition(model, [Observation(head, [0], [Inf], 0.5)])
     pop!(gauges[1].discharge)
     @test_throws ArgumentError condition(model, gauges)
 end

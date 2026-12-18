@@ -30,7 +30,7 @@ Supply a network, a vector of `Source` objects, a vector of `Observation` object
 | `readings` | `Observation(site, time, discharge, error_sd)` | A gauge series with equally long vectors of finite times and discharges. The scalar measurement-error standard deviation applies to every reading in the series. Errors are independent across readings. Supply at least one reading to condition the model. |
 | `targets` | `Target(site, time)` | One site and a vector or range of times at which to estimate true discharge. |
 
-Each gauge and prediction site can use its own time grid. A scalar time and discharge are shorthand for a single reading. Each instrument can supply its own `error_sd`, even when two instruments share coordinates. Measure `time` in hours from a common origin.
+Each gauge and prediction site can use its own time grid. Use one-element vectors for a single reading or prediction time. Each instrument can supply its own `error_sd`, even when two instruments share coordinates. Measure `time` in hours from a common origin.
 
 **Source variability.** Give each independent source its own kernel. For a source with standard deviation σ and a unit-variance temporal correlation kernel, multiply the kernel by σ². For example, `2.0^2 * with_lengthscale(ExponentialKernel(), 3.0)` specifies a standard deviation of 2 m³/s and correlation that decays to 1/e after 3 hours. Fluctuations from different sources add where their water meets. Sites that share a source can therefore inform one another.
 
@@ -91,12 +91,12 @@ The constructors below also accept keyword arguments, as in the minimal example.
 | `RiverNetwork(reaches)` | A validated network. Use `network[id]` to retrieve a reach. |
 | `Site(reach, km; name=nothing)` | A validated river coordinate with an optional display name for a source, gauge, reading, or prediction target. |
 | `Source(site, mean, kernel)` | An independent flow contribution with its own mean inflow and temporal covariance kernel. |
-| `Observation(site, time, discharge, error_sd)` | One gauge’s time and discharge vectors, with a common finite, nonnegative measurement-error standard deviation. |
+| `Observation(site, time, discharge, error_sd)` | One gauge’s time and discharge vectors, with a common finite measurement-error standard deviation. |
 | `Target(site, time)` | A query for true discharge at one site over the supplied times. |
 | `Prediction(site, time, mean, sd)` | An estimate of true discharge and its standard deviation, both in m³/s. |
 | `RiverModel(network, sources; mean_flow=0.0, n_delays=32)` | A river model with routed source means and covariances, plus an optional baseline. For distributed travel times, increase the positive integer `n_delays` to check the numerical sensitivity of predictions. |
 | `RiverGP.condition(model, readings)` | A fitted model conditioned on the supplied observations and their measurement errors. |
 | `RiverGP.predict(fitted, targets)` | One `Prediction` per requested site and time with fields `site`, `time`, `mean`, and `sd`. Access coordinates as `p.site.reach` and `p.site.km`. |
-| `RiverKernel(network, sources; n_delays=32)` | A discharge covariance kernel for direct use with KernelFunctions.jl or AbstractGPs.jl. Call `k(a, b)` on two single-time inputs. Use `kernelmatrix(k, site_times(readings))` for a matrix over all readings. |
+| `RiverKernel(network, sources; n_delays=32)` | A discharge covariance kernel for direct use with KernelFunctions.jl or AbstractGPs.jl. Call `k(a, b)` on two single-time inputs or `kernelmatrix(k, points)` on a vector of single-time targets. |
 
 For background on flow connectivity and wave travel in river-network models, see [Ver Hoef et al. (2006)](https://doi.org/10.1007/s10651-006-0022-8) and [Paiva et al. (2015)](https://doi.org/10.1002/2014WR015618).

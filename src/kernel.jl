@@ -21,7 +21,8 @@ struct Source{S<:Site,M,K<:KernelFunctions.Kernel}
     function Source(site::Site, mean, kernel)
         kernel isa KernelFunctions.Kernel || throw(ArgumentError("source on $(site.reach) needs a temporal kernel"))
         if mean isa Real
-            mean = finite_value(mean, "source mean at $site")
+            mean = Float64(mean)
+            isfinite(mean) || throw(ArgumentError("source mean must be finite"))
         elseif !applicable(mean, 0.0)
             throw(ArgumentError("source mean at $site must be a number or a function of time"))
         end
@@ -44,9 +45,9 @@ Construct the covariance kernel `k` for true discharge.
 - `reaches` is a [`RiverNetwork`](@ref) or a vector of [`Reach`](@ref) objects.
 - `sources` is a vector of [`Source`](@ref) objects.
 
-Call `k(a, b)` with two single-time inputs. For series, use
-`KernelFunctions.kernelmatrix(k, site_times(inputs))` to obtain covariances for
-every site–time pair. Only sites and times enter the covariance.
+Call `k(a, b)` with two single-time inputs. For a covariance matrix over gauge
+series, pass `[Target(obs.site, [t]) for obs in readings for t in obs.time]`
+to `KernelFunctions.kernelmatrix` as its second argument.
 The result is the covariance in (m³/s)² of the two true discharges. In
 particular, `k(a, a)` is the prior variance at `a`. The kernel also works
 with `KernelFunctions.kernelmatrix`.

@@ -37,22 +37,20 @@ RiverModel(; network, sources, mean_flow=0.0, n_delays=32) = RiverModel(network,
 function routed_mean(source::Source, time, delays)
     isempty(delays) && return 0.0
     source.mean isa Real && return source.mean
-    total = sum(delays) do delay
-        finite_value(source.mean(time - delay), "source mean at $(source.site), time $(time - delay)")
-    end
-    return total / length(delays)
+    return sum(delay -> source.mean(time - delay), delays) / length(delays)
 end
 
 function prior_mean(model, x)
     delays = delays_at(model.kernel, x)
     time = only(x.time)
     f = model.mean_flow
-    value = f isa Real ? f : f(x.site, time)
-    baseline = finite_value(value, "mean discharge at $x")
+    baseline = f isa Real ? f : f(x.site, time)
     inflow = sum(eachindex(delays); init=0.0) do i
         routed_mean(model.kernel.sources[i], time, delays[i])
     end
-    return finite_value(baseline + inflow, "mean discharge at $x")
+    total = Float64(baseline + inflow)
+    isfinite(total) || throw(ArgumentError("mean discharge must be finite"))
+    return total
 end
 
 """
@@ -93,7 +91,7 @@ function condition(model::RiverModel, observations::AbstractVector{<:Observation
         length(obs.time) == length(obs.discharge) || throw(ArgumentError("time and discharge at $(obs.site) must have the same length"))
         all(isfinite, obs.discharge) || throw(ArgumentError("discharge at $(obs.site) must be finite"))
     end
-    points = site_times(observations)
+    points = [Target(obs.site, [t]) for obs in observations for t in obs.time]
     isempty(points) && throw(ArgumentError("at least one observation is required"))
     discharge = [y for obs in observations for y in obs.discharge]
     noise = [obs.error_sd^2 for obs in observations for _ in obs.time]
@@ -118,7 +116,7 @@ For the variance of a future independent gauge reading, add its measurement-erro
 variance to `sd^2`. The same posterior can be queried repeatedly.
 """
 function predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
-    xs = site_times(targets)
+    xs = [Target(target.site, [t]) for target in targets for t in target.time]
     isempty(xs) && return Prediction[]
     kernel = posterior.model.kernel
     μ, v = AbstractGPs.mean_and_var(posterior.gp(xs, 0.0))

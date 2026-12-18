@@ -42,12 +42,11 @@ Use `network[id]` to look up a reach, or iterate over the reaches in a network.
 struct RiverNetwork{D<:AbstractDict}
     reaches::D
 
-    function RiverNetwork(rows::AbstractVector{<:Reach})
-        isempty(rows) && throw(ArgumentError("at least one reach is required"))
-        reaches = Dict(r.id => r for r in rows)
-        length(reaches) == length(rows) || throw(ArgumentError("reach IDs must be unique"))
-        check_connections(reaches)
-        new{typeof(reaches)}(reaches)
+    function RiverNetwork(reaches::AbstractVector{<:Reach})
+        by_id = Dict(r.id => r for r in reaches)
+        length(by_id) == length(reaches) || throw(ArgumentError("reach IDs must be unique"))
+        check_connections(by_id)
+        new{typeof(by_id)}(by_id)
     end
 end
 
@@ -55,7 +54,7 @@ RiverNetwork(; reaches) = RiverNetwork(reaches)
 
 function check_connections(reaches)
     # Check every branch, including those without gauges. Each completed
-    # path already leads to an outlet, so later walks can stop on meeting it.
+    # path already leads to an outlet.
     checked = Set{keytype(reaches)}()
     for start in keys(reaches)
         path = Set{keytype(reaches)}()
