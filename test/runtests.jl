@@ -45,6 +45,29 @@ using RiverGP: travel_time, route_delays, source_delays
     @test kernelmatrix(RiverKernel(network=RiverNetwork(reaches=reaches), sources=sources, n_delays=n), inputs) ≈ K
     @test K ≈ K'
     @test eigmin(Symmetric(K)) >= -1e-10
+
+    # A time-varying lateral inflow and a constant tributary mean add at the junction.
+    pulse(t) = 6.0 * exp(-t^2)
+    inflows = [Source(sites[:a], pulse, ca), Source(site=sites[:b], mean=8.0, kernel=cb)]
+    model = RiverModel(reaches, inflows; n_delays=n)
+    @test kernelmatrix(model.kernel, inputs) ≈ K
+    # Observing the source at its prior mean isolates the routed mean in predictions.
+    fit = condition(model, [Observation(sites[:a], 0, pulse(0), 0.5)])
+    targets = [at(:upstream, 0), at(:a, 0), at(:b, 0), at(:junction, 2), at(:downstream, 3)]
+    expected = [0, pulse(0), 8, 8 + pulse(0), 8 + mean(pulse(1 - u) for u in delays)]
+    @test [p.mean for p in predict(fit, targets)] ≈ expected
+
+    # A reading 2 m³/s above the total prior mean updates only connected targets.
+    baseline_model = RiverModel(network=RiverNetwork(reaches), sources=inflows, mean_flow=3.0, n_delays=n)
+    fit = condition(baseline_model, [Observation(sites[:a], 0, 3 + pulse(0) + 2, 0.5)])
+    rows = predict(fit, [at(:junction, 2), at(:b, 0)])
+    @test rows[1].mean ≈ 3 + 8 + pulse(0) + 2 * 4 / 4.25
+    @test rows[2].mean ≈ 3 + 8
+    for invalid in (Inf, NaN, missing)
+        @test_throws ArgumentError Source(sites[:a], invalid, ca)
+    end
+    bad_model = RiverModel(reaches, [Source(sites[:a], t -> Inf, ca)])
+    @test_throws ArgumentError condition(bad_model, [Observation(sites[:a], 0, 10, 0.5)])
     for unsupported in (identity, Gamma(1, 1), 1.0)
         @test_throws ArgumentError Reach(:unused; length_km=1.0, to=nothing, routing=unsupported)
     end
@@ -203,9 +226,9 @@ end
     @test row.site == target
     @test row.site.name == target.name
     @test row.time == 1.0
-    @test (obs.site, obs.time, obs.discharge, obs.error_sd) == (gauge, 0.0, 14.0, 0.5)
+    @test (obs.site, obs.time, obs.discharge, obs.error_sd) == (gauge, [0.0], [14.0], 0.5)
     @test occursin("Mill Bridge", repr(obs))
-    @test Observation(gauge, -1.5, 0, 0).time == -1.5
+    @test Observation(gauge, -1.5, 0, 0).time == [-1.5]
     for bad in (NaN, Inf, missing)
         @test_throws ArgumentError Observation(gauge, bad, 14, 0.5)
         @test_throws ArgumentError Observation(gauge, 0, bad, 0.5)
@@ -223,4 +246,33 @@ end
     @test_throws ArgumentError RiverKernel(network, [Source(outside, ExponentialKernel())])
     @test_throws ArgumentError predict(fit, [Target(outside, 0)])
     @test_throws ArgumentError condition(model, [Observation(outside, 0, 14, 0.5)])
+end
+
+@testset "Gauge series and prediction time grids" begin
+    reach = Reach(:main; to=nothing, length_km=4, routing=FixedSpeed(speed_kmh=2))
+    head, bridge = Site(reach, 0), Site(reach, 2; name="Bridge")
+    model = RiverModel([reach], [Source(head, 10.0, ExponentialKernel())])
+    gauges = [Observation(head, 0:2, [11, 9, 14], 0.5),
+              Observation(bridge, [1.5, 3], [13, 12], 0.2)]
+    targets = [Target(bridge, [3, 1, 3]), Target(head, 0:1)]
+    singles = [Observation(o.site, t, y, o.error_sd) for o in gauges for (t, y) in zip(o.time, o.discharge)]
+    single_targets = [Target(g.site, t) for g in targets for t in g.time]
+
+    @test gauges[1].time == [0.0, 1.0, 2.0]
+    @test gauges[1].discharge == [11.0, 9.0, 14.0]
+    @test kernelmatrix(model.kernel, site_times(gauges)) == kernelmatrix(model.kernel, singles)
+    fit = condition(model, gauges)
+    rows = predict(fit, targets)
+    @test rows == predict(condition(model, singles), single_targets)
+    @test [p.time for p in rows] == [3, 1, 3, 0, 1]
+    @test [p.site.name for p in rows] == ["Bridge", "Bridge", "Bridge", nothing, nothing]
+    @test length(predict(fit, gauges)) == 5
+    @test isempty(predict(fit, [Target(head, Float64[])]))
+    @test_throws ArgumentError condition(model, [Observation(head, [], [], 0.5)])
+    @test_throws ArgumentError Observation(head, [0, 1], [14], 0.5)
+    @test_throws ArgumentError Observation(head, [NaN], [14], 0.5)
+    @test_throws ArgumentError Observation(head, [0], [Inf], 0.5)
+    @test_throws ArgumentError Target(head, [0, Inf])
+    pop!(gauges[1].discharge)
+    @test_throws ArgumentError condition(model, gauges)
 end

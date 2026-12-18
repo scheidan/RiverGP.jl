@@ -10,7 +10,7 @@ import AbstractGPs
 using Distributions: Gamma, InverseGaussian, quantile
 import KernelFunctions
 
-export Reach, Site, Source, Observation, Target, Prediction, RiverNetwork
+export Reach, Site, Source, Observation, Target, Prediction, RiverNetwork, site_times
 export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverKernel, RiverModel, condition, predict
 
 include("routing.jl")

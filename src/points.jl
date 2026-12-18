@@ -1,4 +1,3 @@
-# All three point types supply a validated site and time for covariance queries.
 abstract type RiverPoint end
 
 function finite_value(value, label)
@@ -14,29 +13,33 @@ function nonnegative_sd(value, label)
     return sd
 end
 
+# Scalar inputs are shorthand for a one-reading series.
+finite_series(values::AbstractVector, label) = Float64[finite_value(v, label) for v in values]
+finite_series(value, label) = [finite_value(value, label)]
+
 """
     Observation(site::Site, time, discharge, error_sd)
     Observation(; site, time, discharge, error_sd)
 
-Record a discharge measurement at `site` and `time`. Use elapsed hours from
-the same origin as the source kernels and prediction targets. Both `time` and
-`discharge` must be finite. Give the measurement-error standard deviation
-`error_sd` in the same units as discharge (m³/s). It must be finite and
-nonnegative. A value of zero represents a noiseless observation.
+Record a discharge series at one gauge. Give equally long vectors of times
+(elapsed hours) and discharges (m³/s), with finite entries. Each reading has
+independent measurement error with the same standard deviation `error_sd` in
+m³/s. Zero represents noiseless readings.
 
 Pass a vector of observations to [`condition`](@ref). For example,
-`Observation(bridge, 1.5, 14.0, 0.5)` records 14 m³/s at the bridge 1.5 hours
-after the time origin, with a measurement standard deviation of 0.5 m³/s.
+`Observation(bridge, [1.5, 2.0], [14.0, 15.0], 0.5)` records two readings.
+A scalar time and discharge are shorthand for one reading.
 """
 struct Observation{S<:Site} <: RiverPoint
     site::S
-    time::Float64
-    discharge::Float64
+    time::Vector{Float64}
+    discharge::Vector{Float64}
     error_sd::Float64
 
     function Observation(site::Site, time, discharge, error_sd)
-        t = finite_value(time, "observation time at $site")
-        y = finite_value(discharge, "discharge at $site, time $t")
+        t = finite_series(time, "observation time at $site")
+        y = finite_series(discharge, "discharge at $site")
+        length(t) == length(y) || throw(ArgumentError("time and discharge at $site must have the same length"))
         new{typeof(site)}(site, t, y, nonnegative_sd(error_sd, "error_sd at $site"))
     end
 end
@@ -52,14 +55,14 @@ end
     Target(site::Site, time)
     Target(; site, time)
 
-Query true discharge at a site and a finite time in hours from the same origin
-as the observations. Use targets with [`predict`](@ref) or [`RiverKernel`](@ref).
+Query true discharge at a site for a vector or range of finite times in hours
+from the same origin as the observations. A scalar requests one time.
 """
 struct Target{S<:Site} <: RiverPoint
     site::S
-    time::Float64
+    time::Vector{Float64}
 
-    Target(site::Site, time) = new{typeof(site)}(site, finite_value(time, "target time"))
+    Target(site::Site, time) = new{typeof(site)}(site, finite_series(time, "target time"))
 end
 
 Target(; site, time) = Target(site, time)
@@ -85,3 +88,15 @@ struct Prediction{S<:Site} <: RiverPoint
 end
 
 Prediction(; site, time, mean, sd) = Prediction(site, time, mean, sd)
+
+"""
+    site_times(inputs)
+
+Expand a vector of observations, targets, or predictions into single-time
+targets for a covariance matrix, preserving site and time order.
+For example, `kernelmatrix(model.kernel, site_times(readings))` gives one
+row and column per gauge reading.
+"""
+function site_times(inputs::AbstractVector{<:RiverPoint})
+    return [Target(x.site, t) for x in inputs for t in x.time]
+end
