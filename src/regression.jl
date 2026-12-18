@@ -1,54 +1,16 @@
-"""
-    RiverModel(reaches, sources; mean_flow=0.0, n_delays=32)
-    RiverModel(; network, sources, mean_flow=0.0, n_delays=32)
-
-Define a prior for river discharge. Supply the network and source inputs
-described in [`RiverKernel`](@ref). `n_delays` controls the resolution of
-distributed travel times and must be a positive integer.
-
-The prior mean sums all source means that reach the queried site, using the
-same travel-time responses as the covariance. The optional `mean_flow` adds a
-baseline at the site, either a constant in m³/s or a function of `(site, time)`.
-To correct a hydrological forecast that already includes the source flows,
-use the forecast as `mean_flow`, zero-mean sources, and observed discharges.
-
-# Example
-
-```julia
-using RiverGP, KernelFunctions
-
-main_reach = Reach(:main; to=nothing, length_km=5.0, routing=FixedSpeed(speed_kmh=2))
-network = RiverNetwork([main_reach])
-sources = [Source(Site(main_reach, 0), 10.0, 4.0 * ExponentialKernel())]
-model = RiverModel(network, sources)
-```
-"""
-struct RiverModel{K<:RiverKernel,M}
-    kernel::K
-    mean_flow::M
-end
-
-function RiverModel(reaches, sources; mean_flow=0.0, n_delays=32)
-    return RiverModel(RiverKernel(reaches, sources; n_delays), mean_flow)
-end
-
-RiverModel(; network, sources, mean_flow=0.0, n_delays=32) = RiverModel(network, sources; mean_flow, n_delays)
-
 function routed_mean(source::Source, time, delays)
     isempty(delays) && return 0.0
     source.mean isa Real && return source.mean
     return sum(delay -> source.mean(time - delay), delays) / length(delays)
 end
 
-function prior_mean(model, x)
-    delays = delays_at(model.kernel, x)
+function prior_mean(kernel, x)
+    delays = delays_at(kernel, x)
     time = only(x.time)
-    f = model.mean_flow
-    baseline = f isa Real ? f : f(x.site, time)
     inflow = sum(eachindex(delays); init=0.0) do i
-        routed_mean(model.kernel.sources[i], time, delays[i])
+        routed_mean(kernel.sources[i], time, delays[i])
     end
-    total = Float64(baseline + inflow)
+    total = Float64(inflow)
     isfinite(total) || throw(ArgumentError("mean discharge must be finite"))
     return total
 end
@@ -59,8 +21,8 @@ end
 A discharge model conditioned on gauge readings. Obtain it with
 [`condition`](@ref) and pass it to [`predict`](@ref) to query new targets.
 """
-struct RiverPosterior{M,P}
-    model::M
+struct RiverPosterior{K<:RiverKernel,P}
+    kernel::K
     gp::P
 end
 
@@ -97,9 +59,10 @@ function condition(model::RiverModel, observations::AbstractVector{<:Observation
     noise = [obs.error_sd^2 for obs in observations for _ in obs.time]
 
     # AbstractGPs takes variances and keeps the factorization for reuse.
-    prior = AbstractGPs.GP(x -> prior_mean(model, x), model.kernel)
+    kernel = RiverKernel(model)
+    prior = AbstractGPs.GP(x -> prior_mean(kernel, x), kernel)
     fx = prior(points, noise)
-    return RiverPosterior(model, AbstractGPs.posterior(fx, discharge))
+    return RiverPosterior(kernel, AbstractGPs.posterior(fx, discharge))
 end
 
 """
@@ -118,7 +81,7 @@ variance to `sd^2`. The same posterior can be queried repeatedly.
 function predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
     xs = [Target(target.site, [t]) for target in targets for t in target.time]
     isempty(xs) && return Prediction[]
-    kernel = posterior.model.kernel
+    kernel = posterior.kernel
     μ, v = AbstractGPs.mean_and_var(posterior.gp(xs, 0.0))
     return [Prediction(x.site, only(x.time), m, prediction_sd(kernel, x, variance))
             for (x, m, variance) in zip(xs, μ, v)]

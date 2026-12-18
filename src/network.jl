@@ -6,7 +6,7 @@ A channel segment directed from kilometre zero at its head to `length_km`
 at its downstream end. Supply a finite, positive length in kilometres and a
 [`FixedSpeed`](@ref), [`GammaRouting`](@ref), or [`AdvectionDiffusion`](@ref)
 routing model. Give the next reach's ID as `to`, or `nothing` at an outlet.
-A [`RiverNetwork`](@ref) checks the connections between reaches.
+A [`RiverModel`](@ref) checks the connections between reaches.
 """
 struct Reach{I,T}
     id::I
@@ -29,29 +29,6 @@ function Base.show(io::IO, r::Reach)
           ", ", r.length_km, " km, ", r.routing, ")")
 end
 
-"""
-    RiverNetwork(reaches)
-    RiverNetwork(; reaches)
-
-Connect a vector of [`Reach`](@ref) objects. At least one reach is required.
-IDs must be unique, and every downstream path must end at an outlet.
-Tributaries can join and the network may have several outlets.
-
-Use `network[id]` to look up a reach, or iterate over the reaches in a network.
-"""
-struct RiverNetwork{D<:AbstractDict}
-    reaches::D
-
-    function RiverNetwork(reaches::AbstractVector{<:Reach})
-        by_id = Dict(r.id => r for r in reaches)
-        length(by_id) == length(reaches) || throw(ArgumentError("reach IDs must be unique"))
-        check_connections(by_id)
-        new{typeof(by_id)}(by_id)
-    end
-end
-
-RiverNetwork(; reaches) = RiverNetwork(reaches)
-
 function check_connections(reaches)
     # Check every branch, including those without gauges. Each completed
     # path already leads to an outlet.
@@ -67,27 +44,6 @@ function check_connections(reaches)
         end
         union!(checked, path)
     end
-end
-
-Base.getindex(network::RiverNetwork, id) = network.reaches[id]
-Base.length(network::RiverNetwork) = length(network.reaches)
-Base.iterate(network::RiverNetwork, state...) = iterate(values(network.reaches), state...)
-Base.eltype(::Type{RiverNetwork{D}}) where {D} = valtype(D)
-
-function Base.show(io::IO, network::RiverNetwork)
-    n = length(network)
-    outlets = count(r -> isnothing(r.to), network)
-    print(io, "RiverNetwork(", n, n == 1 ? " reach, " : " reaches, ",
-          outlets, outlets == 1 ? " outlet)" : " outlets)")
-end
-
-function Base.show(io::IO, ::MIME"text/plain", network::RiverNetwork)
-    show(io, network)
-    limit = get(io, :limit, false) ? max(0, displaysize(io)[1] - 4) : length(network)
-    for r in Iterators.take(network, limit)
-        print(io, "\n  ", r)
-    end
-    length(network) > limit && print(io, "\n  …")
 end
 
 """
@@ -127,8 +83,8 @@ end
 
 
 # A site may have been created on a reach from another network.
-function position(network::RiverNetwork, site::Site)
-    reach = get(network.reaches, site.reach, nothing)
+function position(reaches::AbstractDict, site::Site)
+    reach = get(reaches, site.reach, nothing)
     isnothing(reach) && throw(ArgumentError("unknown reach $(site.reach)"))
     return Site(reach, site.km; name=site.name)
 end

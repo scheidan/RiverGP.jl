@@ -41,8 +41,7 @@ end
     Prediction(; site, time, mean, sd)
 
 Posterior mean and standard deviation of true discharge in m³/s at a site and
-time in hours. [`predict`](@ref) returns these objects in target order. The
-`site` retains its name.
+time in hours. [`predict`](@ref) returns these objects in target order.
 """
 Base.@kwdef struct Prediction <: RiverPoint
     site::Site
