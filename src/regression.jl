@@ -1,6 +1,7 @@
 function routed_mean(source::Source, time, delays)
     isempty(delays) && return 0.0
     source.mean isa Real && return source.mean
+    # Approximate ∫ μ(t − u) dG(u) with the same equally weighted delays as the covariance.
     return sum(delay -> source.mean(time - delay), delays) / length(delays)
 end
 
@@ -18,8 +19,9 @@ end
 """
     RiverPosterior
 
-A discharge model conditioned on gauge readings. Obtain it with
-[`condition`](@ref) and pass it to [`predict`](@ref) to query new targets.
+A discharge model conditioned on gauge readings. [`condition`](@ref) returns
+this model. Pass it to [`predict`](@ref) to estimate discharge at new sites
+and times. The `kernel` field holds the prior covariance kernel.
 """
 struct RiverPosterior{K<:RiverKernel,P}
     kernel::K
@@ -39,12 +41,13 @@ end
 """
     condition(model::RiverModel, observations::AbstractVector{<:Observation})
 
-Fit the model to gauge series containing at least one reading in total. Each
-[`Observation`](@ref) supplies its own sampling times, discharges, and scalar
-measurement-error standard deviation. Errors are independent across readings.
+Update the model with gauge readings and return a [`RiverPosterior`](@ref)
+for use with [`predict`](@ref). The routing and covariance parameters stay fixed.
 
-Return a [`RiverPosterior`](@ref) for [`predict`](@ref). For a forecast, include
-only observations available by the forecast issue time.
+Supply a vector of [`Observation`](@ref) objects with at least one reading
+in total. Each series can have its own sampling times and standard deviation
+for measurement error. The model assumes independent errors across readings.
+For a forecast, include only readings available when you issue it.
 """
 function condition(model::RiverModel, observations::AbstractVector{<:Observation})
     # Series can be edited after construction. Check each gauge before flattening
@@ -66,17 +69,21 @@ function condition(model::RiverModel, observations::AbstractVector{<:Observation
 end
 
 """
-    predict(posterior::RiverPosterior, targets)
+    predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
 
-Predict true discharge at a vector of [`Target`](@ref) objects. Use the same
-time origin as the readings. You can also query the sites and times of existing
-[`Observation`](@ref) or [`Prediction`](@ref) objects.
+Predict true discharge at the sites and times in a vector of [`Target`](@ref)
+objects. Measure time in hours from the same starting point as the readings.
+You can also pass a vector of [`Observation`](@ref) or [`Prediction`](@ref)
+objects to reuse their sites and times. You can call `predict` repeatedly
+with the same posterior.
 
-Return one [`Prediction`](@ref) per requested time, in target order and then
-in the supplied time order within each target. Each contains
-the target’s `site` and `time` and the posterior `mean` and `sd` in m³/s.
-For the variance of a future independent gauge reading, add its measurement-error
-variance to `sd^2`. The same posterior can be queried repeatedly.
+The result is a vector with one [`Prediction`](@ref) per requested time.
+It preserves the order of the targets and the order of times within each
+target. Each prediction `p` records the site, time, posterior mean (`p.mean`),
+and posterior standard deviation (`p.sd`).
+
+For a future gauge reading with independent measurement error, the predicted
+standard deviation is `sqrt(p.sd^2 + error_sd^2)` in m³/s.
 """
 function predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
     xs = [Target(target.site, [t]) for target in targets for t in target.time]

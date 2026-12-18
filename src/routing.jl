@@ -8,9 +8,9 @@ end
 """
     FixedSpeed(; speed_kmh)
 
-Route a discharge pulse downstream while preserving its shape. Over a distance
-of `d` kilometres the delay is exactly `d / speed_kmh` hours. The downstream
-wave speed must be finite and positive.
+Route a discharge pulse downstream without changing its shape. The wave speed
+`speed_kmh` (km/h) must be finite and positive. Over a distance of `d`
+kilometres, the delay is exactly `d / speed_kmh` hours.
 
 For example, `FixedSpeed(speed_kmh=4.0)` shifts a pulse by two hours over 8 km.
 """
@@ -22,13 +22,14 @@ end
 """
     GammaRouting(; speed_kmh, scale_h)
 
-Spread a discharge pulse over gamma-distributed travel times. `speed_kmh` is
-the downstream wave speed in km/h and `scale_h` is the gamma scale in hours.
-Both must be finite and positive.
+Route a discharge pulse downstream using a gamma distribution for travel
+times. The wave speed `speed_kmh` (km/h) and the scale parameter `scale_h`
+(hours) must both be finite and positive.
 
-For distance `d` in km, the mean delay is `d / speed_kmh` hours and the
-variance is `(d / speed_kmh) * scale_h` in h². Increasing `scale_h` broadens
-the arrival-time distribution at the same mean delay.
+Over a distance of `d` kilometres, the mean travel time is `d / speed_kmh`
+hours and the variance is `(d / speed_kmh) * scale_h` in h². Increasing
+`scale_h` spreads the pulse over a wider range of arrival times without
+changing the mean travel time.
 """
 struct GammaRouting
     speed_kmh::Float64
@@ -40,14 +41,15 @@ end
 """
     AdvectionDiffusion(; speed_kmh, diffusivity_km2_h)
 
-Route a discharge pulse with constant downstream wave speed `speed_kmh` (km/h)
-and longitudinal diffusivity `diffusivity_km2_h` (km²/h). Both must be finite
+Route a discharge pulse downstream at a constant wave speed while allowing
+it to spread through longitudinal diffusion. The wave speed `speed_kmh`
+(km/h) and diffusivity `diffusivity_km2_h` (km²/h) must both be finite
 and positive.
 
 The travel time over `d` kilometres follows an inverse Gaussian distribution
 with mean `d / speed_kmh` hours and variance
-`2 * diffusivity_km2_h * d / speed_kmh^3` in h². Larger diffusivity spreads
-the pulse over a wider range of arrival times.
+`2 * diffusivity_km2_h * d / speed_kmh^3` in h². Increasing the diffusivity
+spreads the pulse over a wider range of arrival times.
 """
 struct AdvectionDiffusion
     speed_kmh::Float64
@@ -82,7 +84,14 @@ function route_delays(incoming, law::Union{Gamma,InverseGaussian}, n)
     return [sum(@view arrivals[i:(i + n - 1)]) / n for i in 1:n:length(arrivals)]
 end
 
-"""Travel-time response from a source to a site, or an empty vector if water cannot reach it."""
+"""
+    source_delays(source, site, reaches, n)
+
+Return the equally weighted travel times in hours from the source to the
+site. Use a single delay for a fixed travel time and `n` delays for a
+distribution of travel times. Return an empty vector if water from the
+source cannot reach the site.
+"""
 function source_delays(source, site, reaches, n)
     name, km = source.reach, source.km
     delays = [0.0]

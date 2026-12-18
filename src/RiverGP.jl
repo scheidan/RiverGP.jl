@@ -1,8 +1,11 @@
 """
-Estimate discharge on a downstream river network. Use [`RiverModel`](@ref) to
-specify reaches and flow sources, [`condition`](@ref) to
-incorporate gauge readings, and [`predict`](@ref) to query a location and time.
-Distances are measured in kilometres downstream from the head of each reach.
+Estimate and forecast discharge on a river network using Gaussian process
+regression. Define the reaches and inflows with [`RiverModel`](@ref), incorporate
+gauge readings with [`condition`](@ref), and estimate discharge at the sites and
+times of interest with [`predict`](@ref).
+
+Measure distance in kilometres downstream from the start of each reach and
+time in hours from a common starting point. Express discharge in m³/s.
 """
 module RiverGP
 

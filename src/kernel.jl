@@ -4,20 +4,24 @@
     RiverKernel(; reaches, sources, n_delay=32)
     k(a, b)
 
-Construct the covariance kernel `k` for true discharge.
+Construct the prior covariance kernel for true discharge. Use
+`k = RiverKernel(model)` or supply vectors of [`Reach`](@ref) and [`Source`](@ref)
+objects directly. The positive integer `n_delay` sets the number of delays
+used to approximate a travel-time distribution.
 
-- `reaches` is a vector of [`Reach`](@ref) objects.
-- `sources` is a vector of [`Source`](@ref) objects.
+Call `k(a, b)` to get the covariance in (m³/s)² between two sites and times.
+Each input must refer to a single time, as in `Target(site, [t])`.
+`k(a, a)` gives the prior variance at `a`. The kernel excludes measurement
+error.
 
-Call `k(a, b)` with two single-time inputs. For a covariance matrix over gauge
-series, pass `[Target(obs.site, [t]) for obs in readings for t in obs.time]`
-to `KernelFunctions.kernelmatrix` as its second argument.
-The result is the covariance in (m³/s)² of the two true discharges. In
-particular, `k(a, a)` is the prior variance at `a`. The kernel also works
-with `KernelFunctions.kernelmatrix`.
+To compute the covariance matrix for a vector of gauge series, create one
+target per reading and pass the targets to `KernelFunctions.kernelmatrix`.
 
-`n_delay` must be a positive integer. Increase it to check the numerical
-accuracy of predictions with distributed travel times.
+```julia
+k = RiverKernel(model)
+points = [Target(obs.site, [t]) for obs in readings for t in obs.time]
+K = KernelFunctions.kernelmatrix(k, points)
+```
 """
 struct RiverKernel{R,S,C} <: KernelFunctions.Kernel
     reaches::R
@@ -48,8 +52,8 @@ end
 
 function source_covariance(kernel, ta, tb, da, db)
     (isempty(da) || isempty(db)) && return 0.0
-    # Each endpoint receives a weighted average of the same upstream process.
-    # Both delay sums are needed even for covariance at one downstream site.
+    # For path responses Gₐ and Gᵦ, integrate k(tₐ − u, tᵦ − v) dGₐ(u) dGᵦ(v).
+    # The discrete responses give equal weight to every pair, even at the same site.
     return sum(kernel(ta - u, tb - v) for u in da, v in db) / (length(da) * length(db))
 end
 

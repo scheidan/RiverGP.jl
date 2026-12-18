@@ -1,17 +1,21 @@
 """
     Source(site::Site, mean, kernel)
+    Source(site::Site, kernel)
     Source(; site, mean=0.0, kernel)
 
-Add an independent contribution to discharge at a [`Site`](@ref), such as a
-headwater or lateral inflow. Give its mean inflow in m³/s as a finite number
-or a function `mean(time)` defined at the upstream times used by routing.
-`Source(site, kernel)` gives a zero-mean source. The KernelFunctions.jl kernel gives the temporal
-covariance at that site. Its inputs are times in hours and its output is in
-(m³/s)². For a unit-variance correlation kernel, multiply by the source variance.
+Define an independent inflow at a [`Site`](@ref), either at the start of a
+reach or along its length. Supply the mean inflow in m³/s as a finite number
+or a function of time in hours. Routing can evaluate this function at times
+before the first gauge reading. If you omit `mean`, it defaults to zero.
 
-For example, `Source(Site(upper, 0), 10.0, 4.0 * ExponentialKernel())` puts a source
-with a mean of 10 m³/s and a standard deviation of 2 m³/s at the head of `upper`. Pass a vector of
-sources to [`RiverModel`](@ref) or [`RiverKernel`](@ref).
+The KernelFunctions.jl kernel takes two times in hours and returns the
+covariance of the inflow at those times in (m³/s)². To scale a unit-variance
+kernel, multiply it by the variance of the inflow.
+
+For example, `Source(Site(upper, 0), 10.0, 4.0 * ExponentialKernel())` defines
+an inflow with a mean of 10 m³/s and a standard deviation of 2 m³/s at the
+upstream end of `upper`. Pass a vector of sources to [`RiverModel`](@ref) or
+[`RiverKernel`](@ref).
 """
 struct Source{S<:Site,M,K<:KernelFunctions.Kernel}
     site::S
@@ -39,14 +43,19 @@ Base.show(io::IO, source::Source) = print(io, "Source(", source.site, ", ", sour
     RiverModel(reaches, sources; n_delay=32)
     RiverModel(; reaches, sources, n_delay=32)
 
-Define a prior from a vector of reaches and a vector of sources. `n_delay` controls the resolution of
-distributed travel times and must be a positive integer. Reach IDs must be unique,
-and each downstream path must end at an outlet. Use `model[id]` to look up a
-reach or iterate over the model to visit its reaches.
+Define a Gaussian process prior for discharge from a vector of [`Reach`](@ref)
+objects and a vector of [`Source`](@ref) objects. Each reach must have a unique
+ID and each downstream path must end at an outlet. Use `model[id]` to look up
+a reach or iterate over `model` to visit all reaches.
 
-The prior mean sums all source means that reach the queried site, using the
-same travel-time responses as the covariance. Conditioning builds the river
-kernel on demand. To inspect the prior covariance directly, use `RiverKernel(model)`.
+At each site, the prior mean is the sum of the mean inflows that reach it.
+The model uses the same travel times to calculate the mean and the covariance.
+The positive integer `n_delay` sets the number of delays used to approximate
+a travel-time distribution. Increase it to check how sensitive predictions
+are to this approximation.
+
+[`condition`](@ref) builds the covariance kernel when you supply gauge readings.
+Use `RiverKernel(model)` to inspect the prior covariance directly.
 
 # Example
 

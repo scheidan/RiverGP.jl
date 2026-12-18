@@ -2,11 +2,13 @@
     Reach(id; to, length_km, routing)
     Reach(; id, to, length_km, routing)
 
-A channel segment directed from kilometre zero at its head to `length_km`
-at its downstream end. Supply a finite, positive length in kilometres and a
-[`FixedSpeed`](@ref), [`GammaRouting`](@ref), or [`AdvectionDiffusion`](@ref)
-routing model. Give the next reach's ID as `to`, or `nothing` at an outlet.
-A [`RiverModel`](@ref) checks the connections between reaches.
+Define a river reach with a unique ID and a finite, positive length in
+kilometres. The upstream end is at kilometre zero and the downstream end
+is at `length_km`. Set `to` to the ID of the next reach downstream, or use
+`to=nothing` at an outlet. [`RiverModel`](@ref) checks these connections.
+
+Choose [`FixedSpeed`](@ref), [`GammaRouting`](@ref), or [`AdvectionDiffusion`](@ref)
+to describe how a discharge pulse travels along the reach.
 """
 struct Reach{I,T}
     id::I
@@ -50,12 +52,14 @@ end
     Site(reach::Reach, km; name=nothing)
     Site(; reach, km, name=nothing)
 
-Locate a source, reading, or target `km` kilometres downstream of the reach
-head. Both endpoints are valid. A coordinate outside the reach raises an
-`ArgumentError`. The fields `reach` and `km` give the reach ID and distance.
-An optional string or symbol supplies a display label, stored as a string in
-`site.name`. Sites at the same coordinates compare equal and share a dictionary
-key regardless of their names.
+Locate a source, gauge, or prediction site on a [`Reach`](@ref). Measure `km`
+along the channel from the upstream end of the reach. Both endpoints are valid.
+A distance outside this range raises an `ArgumentError`.
+
+`site.reach` stores the reach ID and `site.km` stores the distance in kilometres.
+If you supply a string or symbol as `name`, `site.name` stores it as a string.
+Sites with the same reach ID and distance compare equal and share a dictionary
+key, regardless of their names.
 """
 struct Site{I}
     reach::I
