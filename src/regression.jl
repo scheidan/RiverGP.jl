@@ -13,9 +13,7 @@ function prior_mean(kernel, x)
     inflow = sum(eachindex(responses); init=0.0) do i
         routed_mean(kernel.sources[i].mean, time, responses[i])
     end
-    total = Float64(inflow)
-    isfinite(total) || throw(ArgumentError("mean discharge must be finite"))
-    return total
+    return Float64(inflow)
 end
 
 """
@@ -45,7 +43,6 @@ function observation_gp(model, observations)
     # so readings from different gauges cannot become misaligned.
     for obs in observations
         length(obs.time) == length(obs.discharge) || throw(ArgumentError("time and discharge at $(obs.site) must have the same length"))
-        all(isfinite, obs.discharge) || throw(ArgumentError("discharge at $(obs.site) must be finite"))
     end
     points = [Target(obs.site, [t]) for obs in observations for t in obs.time]
     isempty(points) && throw(ArgumentError("at least one observation is required"))

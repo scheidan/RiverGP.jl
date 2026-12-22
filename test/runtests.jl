@@ -31,7 +31,7 @@ end
                  :junction => Site(outlet, 0), :downstream => Site(outlet, 1))
     ca = 4.0 * with_lengthscale(ExponentialKernel(), 1.0)
     cb = 9.0 * with_lengthscale(ExponentialKernel(), 3.0)
-    sources = [PointSource(site=sites[:a], kernel=ca), PointSource(site=sites[:b], kernel=cb)]
+    sources = [PointSource(site=sites[:a], mean=0.0, kernel=ca), PointSource(site=sites[:b], mean=0.0, kernel=cb)]
     n = 32
     k = RiverKernel(reaches, sources; n_delay=n)
     delays = [-log1p(-(i - 0.5) / n) for i in 1:n]
@@ -76,12 +76,10 @@ end
     @test only(predict(fit, [at(:b, 0)])).mean ≈ 8
     refit = condition(model, [Observation(sites[:a], [epoch], [pulse(0)], 0.5)])
     @test only(predict(refit, [at(:b, 0)])).mean == 0
-    for invalid in (Inf, NaN)
-        @test_throws ArgumentError PointSource(sites[:a], invalid, ca)
-    end
-    @test_throws MethodError PointSource(sites[:a], missing, ca)
-    bad_model = RiverModel(reaches, [PointSource(sites[:a], t -> Inf, ca)])
-    @test_throws ArgumentError condition(bad_model, [Observation(sites[:a], [epoch], [10], 0.5)])
+    @test isnan(PointSource(sites[:a], NaN, ca).mean)
+    @test ismissing(PointSource(sites[:a], missing, ca).mean)
+    k = RiverKernel(reaches, [PointSource(sites[:a], t -> Inf, ca)])
+    @test RiverGP.prior_mean(k, at(:a, 0)) == Inf
     for unsupported in (identity, Gamma(1, 1), 1.0)
         @test_throws TypeError Reach(:unused; length_km=1.0, to=nothing, routing=unsupported)
     end
@@ -130,8 +128,10 @@ end
     fit = condition(model, [Observation(head, [epoch], [0], 0.5)])
     @test [p.mean for p in predict(fit, [Target(mid, [epoch + Hour(2)]), a, b])] ≈ [7, 12, 12]
 
-    @test DiffusiveSource(upper, rate).mean == 0
-    @test_throws ArgumentError DiffusiveSource(upper, Inf, rate)
+    @test_throws MethodError DiffusiveSource(upper, rate)
+    @test_throws UndefKeywordError DiffusiveSource(reach=upper, kernel=rate)
+    @test DiffusiveSource(reach=upper, mean=0, kernel=rate).mean === 0
+    @test DiffusiveSource(upper, Inf, rate).mean == Inf
     @test !applicable(DiffusiveSource, upper, nothing)
     @test !applicable(DiffusiveSource, upper, 0.5, nothing)
     @test_throws MethodError DiffusiveSource(upper, 0.5, nothing)
@@ -190,7 +190,9 @@ end
             @test pulse(split) ≈ pulse(whole) atol=0.01
         end
     end
-    for invalid in (0, -1, NaN, Inf)
+    @test FixedSpeed(speed_kmh=Inf).speed_kmh == Inf
+    @test route_delays([0.0], Inf, 1) == [Inf]
+    for invalid in (0, -1, NaN)
         @test_throws ArgumentError FixedSpeed(speed_kmh=invalid)
         @test_throws ArgumentError GammaRouting(speed_kmh=1, scale_h=invalid)
         @test_throws ArgumentError AdvectionDiffusion(speed_kmh=1, diffusivity_km2_h=invalid)
@@ -269,7 +271,8 @@ end
     @test_throws ArgumentError RiverModel([lower, reach(:a, :b), reach(:b, :a)], PointSource[])
     @test_throws ArgumentError reach(missing, nothing)
     @test_throws MethodError FixedSpeed(speed_kmh="fast")
-    for bad in (0, -1, Inf, NaN)
+    @test reach(:r, nothing; length_km=Inf).length_km == Inf
+    for bad in (0, -1, NaN)
         @test_throws ArgumentError reach(:r, nothing; length_km=bad)
     end
 
@@ -297,7 +300,9 @@ end
     @test inflow.kernel(0.0, 0.0) ≈ 4.0
     @test !applicable(PointSource, source, 4.0)
     @test !applicable(PointSource, source, 10.0, nothing)
-    @test_throws MethodError PointSource(source, 4.0)
+    @test_throws MethodError PointSource(source, inflow.kernel)
+    @test_throws UndefKeywordError PointSource(site=source, kernel=inflow.kernel)
+    @test PointSource(source, 0, inflow.kernel).mean === 0
     model = RiverModel(reaches=reaches, sources=[inflow])
     obs = Observation(site=gauge, time=[epoch], discharge=[14], error_sd=0.5)
     readings = [obs]
@@ -317,7 +322,7 @@ end
     end
     @test Prediction(site=gauge, time=epoch, mean=10, sd=-1).sd == -1
     @test Observation(site=gauge, time=[epoch], discharge=[10], error_sd=-1).error_sd == -1
-    @test_throws MethodError PointSource(site=source, kernel=nothing)
+    @test_throws MethodError PointSource(site=source, mean=0.0, kernel=nothing)
     @test_throws ArgumentError Site(reach=upper, km=6)
     @test row.site == target
     @test row.site.name == target.name
@@ -333,7 +338,7 @@ end
     @test row.sd ≈ sqrt(4 - 16/4.25)
 
     outside = Site(reach(:lower, nothing; length_km=10), 8)
-    @test_throws ArgumentError RiverKernel(reaches, [PointSource(outside, ExponentialKernel())])
+    @test_throws ArgumentError RiverKernel(reaches, [PointSource(outside, 0.0, ExponentialKernel())])
     @test_throws ArgumentError predict(fit, [Target(outside, [epoch])])
     @test_throws ArgumentError condition(model, [Observation(outside, [epoch], [14], 0.5)])
 end
@@ -357,7 +362,7 @@ end
     @test logpdf(model, readings) ≈ ll
     @test logpdf(model, reverse(readings)) ≈ ll
     @test_throws ArgumentError logpdf(model, Observation[])
-    @test_throws ArgumentError logpdf(model, [Observation(head, [epoch], [NaN], 0.5)])
+    @test isnan(logpdf(model, [Observation(head, [epoch], [NaN], 0.5)]))
     pop!(readings[1].discharge)
     @test_throws ArgumentError logpdf(model, readings)
 end
@@ -385,7 +390,6 @@ end
     @test isempty(predict(fit, [Target(head, DateTime[])]))
     @test_throws ArgumentError condition(model, [Observation(head, [], [], 0.5)])
     @test_throws ArgumentError condition(model, [Observation(head, [epoch, epoch + Hour(1)], [14], 0.5)])
-    @test_throws ArgumentError condition(model, [Observation(head, [epoch], [Inf], 0.5)])
     pop!(gauges[1].discharge)
     @test_throws ArgumentError condition(model, gauges)
 end

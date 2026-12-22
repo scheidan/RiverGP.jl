@@ -2,7 +2,7 @@
     Reach(id; to, length_km, routing)
     Reach(; id, to, length_km, routing)
 
-Define a river reach with a unique ID and a finite, positive length in
+Define a river reach with a unique ID and a positive length in
 kilometres. The upstream end is at kilometre zero and the downstream end
 is at `length_km`. Set `to` to the ID of the next reach downstream, or use
 `to=nothing` at an outlet. [`RiverModel`](@ref) checks these connections.

@@ -77,11 +77,11 @@ Currently three different routing models are defined, differing how a pulse spre
 
 #### Inflows
 
-- `PointSource`s for water entering at a single site
-= `DiffusiveSource`s for water entering uniformly along a reach
-(e.g. groundwater infiltration).
+- Use `PointSource` for water entering at a single site.
+- Use `DiffusiveSource` for water entering uniformly along a reach, such as groundwater inflow.
 
-For both source, supply the mean and a temporal covariance kernel must be provided.
+Both source types require a mean and a temporal covariance kernel.
+Supply the mean as a constant or a function of time in hours.
 
 
 ### Condition on observations and predict discharge
@@ -117,7 +117,7 @@ You can also pass constructor arguments by name. For example, `Site(reach=r11, k
 | `GammaRouting(; speed_kmh, scale_h)` | Gamma-distributed travel times with scale `scale_h` in hours. |
 | `AdvectionDiffusion(; speed_kmh, diffusivity_km2_h)` | Inverse Gaussian travel times with longitudinal diffusivity in km²/h. |
 
-All routing parameters must be finite and positive. Wave speeds are in km/h.
+All routing parameters must be positive. Wave speeds are in km/h.
 
 ### Sources and model
 
@@ -127,7 +127,9 @@ All routing parameters must be finite and positive. Wave speeds are in km/h.
 | `DiffusiveSource(reach, mean, kernel)` | Uniform inflow along a reach, with mean in m³/s/km and temporal covariance in (m³/s/km)². |
 | `RiverModel(reaches, sources; n_delay=32)` | A discharge prior built from a vector of reaches and a vector of sources. Use `model[id]` to look up a reach. |
 
-For a zero mean, use `PointSource(site, kernel)` or `DiffusiveSource(reach, kernel)`. In older code, replace `Source` with `PointSource` and keep the same arguments.
+For a zero mean, pass it explicitly with `PointSource(site, 0.0, kernel)` or
+`DiffusiveSource(reach=reach, mean=0.0, kernel=kernel)`.
+When migrating older code from `Source` to `PointSource`, supply a mean if the original call omitted it.
 
 The positive integer `n_delay` sets the number of delays used to approximate each travel-time distribution and the number of sections used for each uniform inflow. Increase it to check how sensitive predictions are to these approximations.
 

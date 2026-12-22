@@ -1,6 +1,6 @@
 function positive_parameter(name, value::Real)
     x = Float64(value)
-    isfinite(x) && x > 0 || throw(ArgumentError("$name must be finite and positive"))
+    x > 0 || throw(ArgumentError("$name must be positive"))
     return x
 end
 
@@ -8,7 +8,7 @@ end
     FixedSpeed(; speed_kmh)
 
 Route a discharge pulse downstream without changing its shape. The wave speed
-`speed_kmh` (km/h) must be finite and positive. Over a distance of `d`
+`speed_kmh` (km/h) must be positive. Over a distance of `d`
 kilometres, the delay is exactly `d / speed_kmh` hours.
 
 For example, `FixedSpeed(speed_kmh=4.0)` shifts a pulse by two hours over 8 km.
@@ -23,7 +23,7 @@ end
 
 Route a discharge pulse downstream using a gamma distribution for travel
 times. The wave speed `speed_kmh` (km/h) and the scale parameter `scale_h`
-(hours) must both be finite and positive.
+(hours) must both be positive.
 
 Over a distance of `d` kilometres, the mean travel time is `d / speed_kmh`
 hours and the variance is `(d / speed_kmh) * scale_h` in h². Increasing
@@ -42,8 +42,7 @@ end
 
 Route a discharge pulse downstream at a constant wave speed while allowing
 it to spread through longitudinal diffusion. The wave speed `speed_kmh`
-(km/h) and diffusivity `diffusivity_km2_h` (km²/h) must both be finite
-and positive.
+(km/h) and diffusivity `diffusivity_km2_h` (km²/h) must both be positive.
 
 The travel time over `d` kilometres follows an inverse Gaussian distribution
 with mean `d / speed_kmh` hours and variance
@@ -67,7 +66,7 @@ travel_time(m::AdvectionDiffusion, d) = InverseGaussian(d / m.speed_kmh, d^2 / (
 # Approximate a reach's response with equally weighted delays (hours). A number
 # shifts the entire hydrograph by exactly that many hours.
 function route_delays(incoming, delay::Real, n)
-    isfinite(delay) && delay >= 0 || throw(ArgumentError("travel time must be finite and nonnegative"))
+    delay >= 0 || throw(ArgumentError("travel time must be nonnegative"))
     return incoming .+ delay
 end
 

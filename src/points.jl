@@ -5,8 +5,8 @@ abstract type RiverPoint end
     Observation(; site, time, discharge, error_sd)
 
 Record a series of discharge measurements at one gauge. Supply `time` as a
-vector or range of `DateTime` timestamps. Supply one finite
-`discharge` value (m³/s) per time.
+vector or range of `DateTime` timestamps. Supply one `discharge` value
+(m³/s) per time.
 The model assumes independent measurement errors across readings. The standard
 deviation `error_sd` (m³/s) applies to every reading in the series. Set it to
 zero for measurements without error.
