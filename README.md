@@ -6,6 +6,12 @@ depending on the network and how speeds.
 
 [Installation](#installation) · [Minimal example](#minimal-example) · [Usage](#usage) · [API](#api) · [Reference](#reference)
 
+
+
+https://github.com/user-attachments/assets/a62203c3-d6c1-43ee-bce8-e987d936e5cc
+
+
+
 ## Installation
 
 RiverGP requires Julia 1.10 or later
