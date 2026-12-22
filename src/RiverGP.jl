@@ -15,7 +15,7 @@ using Distributions: Gamma, InverseGaussian, quantile
 import KernelFunctions
 
 export Reach, Site, PointSource, DiffusiveSource, Observation, Target, Prediction
-export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverKernel, RiverModel
+export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverModel
 export logpdf, condition, predict
 
 include("routing.jl")
