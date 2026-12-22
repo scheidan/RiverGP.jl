@@ -28,6 +28,18 @@ struct RiverPosterior{K<:RiverKernel,P}
     gp::P
 end
 
+const DischargeModel = Union{RiverModel,RiverPosterior}
+const PredictionTargets = Union{RiverPoint,AbstractVector{<:RiverPoint}}
+
+function river_gp(model::RiverModel)
+    kernel = RiverKernel(model)
+    return kernel, AbstractGPs.GP(x -> prior_mean(kernel, x), kernel)
+end
+river_gp(fitted::RiverPosterior) = (fitted.kernel, fitted.gp)
+
+target_points(target::RiverPoint) = target_points((target,))
+target_points(targets) = [Target(x.site, [t]) for x in targets for t in point_times(x)]
+
 function prediction_sd(kernel, x, variance)
     # At a noiseless observation, subtracting the explained variance from the
     # prior variance can round slightly below zero. Scale the tolerance to that
@@ -44,13 +56,12 @@ function observation_gp(model, observations)
     for obs in observations
         length(obs.time) == length(obs.discharge) || throw(ArgumentError("time and discharge at $(obs.site) must have the same length"))
     end
-    points = [Target(obs.site, [t]) for obs in observations for t in obs.time]
+    points = target_points(observations)
     isempty(points) && throw(ArgumentError("at least one observation is required"))
     discharge = [y for obs in observations for y in obs.discharge]
     noise = [obs.error_sd^2 for obs in observations for _ in obs.time]
 
-    kernel = RiverKernel(model)
-    prior = AbstractGPs.GP(x -> prior_mean(kernel, x), kernel)
+    kernel, prior = river_gp(model)
     return kernel, prior(points, noise), discharge
 end
 
@@ -88,27 +99,34 @@ function condition(model::RiverModel, observations::AbstractVector{<:Observation
 end
 
 """
-    predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
+    predict(model::RiverModel, targets)
+    predict(fitted::RiverPosterior, targets)
+    predict(model::RiverModel, observations, targets)
 
-Predict true discharge at the sites and times in a vector of [`Target`](@ref)
-objects. Specify prediction times as `DateTime` timestamps.
+Predict true discharge under the prior (`model`) or posterior (`fitted`).
+The three-argument form is equivalent to `predict(condition(model, observations), targets)`.
+
+Pass a single [`Target`](@ref) or a vector of targets with `DateTime` timestamps.
 You can also pass a vector of [`Observation`](@ref) or [`Prediction`](@ref)
 objects to reuse their sites and times. You can call `predict` repeatedly
 with the same posterior.
 
 The result is a vector with one [`Prediction`](@ref) per requested time.
 It preserves the order of the targets and the order of times within each
-target. Each prediction `p` records the site, time, posterior mean (`p.mean`),
-and posterior standard deviation (`p.sd`).
+target. Each prediction `p` records the site, time, mean (`p.mean`),
+and standard deviation (`p.sd`).
 
 For a future gauge reading with independent measurement error, the predicted
 standard deviation is `sqrt(p.sd^2 + error_sd^2)` in m³/s.
 """
-function predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
-    xs = [Target(target.site, [t]) for target in targets for t in point_times(target)]
+function predict(model::DischargeModel, targets::PredictionTargets)
+    xs = target_points(targets)
     isempty(xs) && return Prediction[]
-    kernel = posterior.kernel
-    μ, v = AbstractGPs.mean_and_var(posterior.gp(xs, 0.0))
+    kernel, gp = river_gp(model)
+    μ, v = AbstractGPs.mean_and_var(gp, xs)
     return [Prediction(x.site, only(x.time), m, prediction_sd(kernel, x, variance))
             for (x, m, variance) in zip(xs, μ, v)]
 end
+
+predict(model::RiverModel, observations::AbstractVector{<:Observation}, targets::PredictionTargets) =
+    predict(condition(model, observations), targets)

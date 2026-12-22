@@ -15,6 +15,8 @@ using Dates: DateTime, datetime2unix
 import Distributions: logpdf
 using Distributions: Gamma, InverseGaussian, quantile
 import KernelFunctions
+using LinearAlgebra: I, Symmetric, cholesky, diag, issuccess
+using Random: AbstractRNG, default_rng
 
 export Reach, Site, PointSource, DiffusiveSource, Observation, Target, Prediction
 export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverModel
@@ -26,5 +28,6 @@ include("points.jl")
 include("model.jl")
 include("kernel.jl")
 include("regression.jl")
+include("sampling.jl")
 
 end

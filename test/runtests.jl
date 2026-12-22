@@ -2,7 +2,8 @@ using Test
 using Dates
 import Distributions
 using Distributions: cdf
-using Statistics: mean, var
+using Statistics: mean, var, cov
+using Random: Xoshiro
 using KernelFunctions: ConstantKernel, ExponentialKernel, with_lengthscale, kernelmatrix
 using LinearAlgebra: Symmetric, eigmin
 
@@ -240,6 +241,59 @@ end
 
     foreign = Reach(id="unknown", to=nothing, length_km=5, routing=FixedSpeed(speed_kmh=2))
     @test_throws ArgumentError predict(fit, [Target(Site(foreign, 0), [epoch])])
+end
+
+@testset "Prior and posterior predictions and joint draws" begin
+    reach = Reach(:main; to=nothing, length_km=4, routing=FixedSpeed(speed_kmh=2))
+    head, bridge = Site(reach, 0), Site(reach, 2)
+    model = RiverModel([reach], [PointSource(head, t -> 10 + t, 4.0 * ExponentialKernel())])
+    readings = [Observation(head, [epoch], [14], 1.0)]
+    fitted = condition(model, readings)
+    upstream = Target(head, [epoch, epoch + Hour(1)])
+    downstream = Target(bridge, [epoch + Hour(3)])
+    targets = [upstream, downstream]
+
+    prior = predict(model, targets)
+    @test [p.mean for p in prior] == [10, 11, 12]
+    @test all(p -> p.sd == 2, prior)
+    @test predict(model, upstream) == prior[1:2]
+    @test predict(model, readings, targets) == predict(fitted, targets)
+    @test predict(model, readings, downstream) == predict(fitted, [downstream])
+    @test isempty(predict(model, Target[]))
+
+    # After the one-hour routing delay, these points sample source hours 0, 1, 2.
+    K = [4 * exp(-abs(i - j)) for i in 0:2, j in 0:2]
+    Kpost = K - K[:, 1] * K[:, 1]' / 5
+    for (process, expected) in ((model, K), (fitted, Kpost))
+        rows = predict(process, targets)
+        draws = rand(Xoshiro(42), process, targets, 50_000)
+        @test size(draws) == (3, 50_000)
+        @test vec(mean(draws; dims=2)) ≈ [p.mean for p in rows] atol=0.08
+        @test cov(draws; dims=2) ≈ expected rtol=0.03
+        @test rand(process, upstream) isa Vector{Float64}
+        @test size(rand(process, upstream, 1)) == (2, 1)
+        @test rand(Xoshiro(7), process, targets) == vec(rand(Xoshiro(7), process, rows, 1))
+        @test rand(Xoshiro(7), process, readings) == rand(Xoshiro(7), process, Target(head, [epoch]))
+        @test isempty(rand(process, Target[]))
+        @test size(rand(process, Target(head, DateTime[]), 4)) == (0, 4)
+        @test size(rand(process, targets, 0)) == (3, 0)
+
+        # Repeated points match exactly. Fixed-speed copies may have tiny jitter.
+        repeated = Target(Site(reach, 0; name="same location"), [epoch])
+        delayed = Target(bridge, [epoch + Hour(1)])
+        Q = rand(Xoshiro(1), process, [upstream, repeated, delayed], 10)
+        @test Q[1, :] == Q[3, :]
+        @test maximum(abs, Q[1, :] - Q[4, :]) < 2e-5
+    end
+    @test rand(Xoshiro(3), model, readings, targets, 5) == rand(Xoshiro(3), fitted, targets, 5)
+    @test rand(Xoshiro(3), model, readings, upstream) == rand(Xoshiro(3), fitted, upstream)
+    @test size(rand(model, readings, targets)) == (3,)
+    @test size(rand(model, readings, targets, 2)) == (3, 2)
+
+    exact = condition(model, [Observation(head, [epoch], [14], 0.0)])
+    @test rand(exact, Target(head, [epoch]), 3) == fill(14.0, 1, 3)
+    @test rand(exact, targets, 3)[1, :] ≈ fill(14.0, 3)
+    @test rand(RiverModel([reach], PointSource[]), targets, 2) == zeros(3, 2)
 end
 
 @testset "Reach, RiverModel and Site" begin

@@ -46,16 +46,14 @@ model = RiverModel([r11, r12, r13], sources)
 
 # Gauge B has a measurement error standard deviation of 0.6 m³/s.
 gauge = Site(r11, 6; name="B")
-start = DateTime(2026, 6, 1, 2)
-readings = start:Hour(1):start + Hour(3)
-observations = [Observation(gauge, readings, [8.0, 8.1, 8.0, 18.2], 0.6)]
+observations = [Observation(gauge, range(DateTime(2026, 6, 1, 2),
+step=Hour(1), length=4), [8.0, 8.1, 8.0, 18.2], 0.6)]
+
 outlet = Site(r11, 8)
-forecast = last(readings):Minute(15):last(readings) + Hour(3)
-targets = [Target(outlet, forecast)]
+targets = [Target(outlet, range(DateTime(2026, 6, 1, 5), step=Minute(15), length=12))]
 
 fitted = condition(model, observations)
 predictions = predict(fitted, targets)
-first(predictions).time  # DateTime("2026-06-01T05:00:00")
 ```
 
 
@@ -140,19 +138,22 @@ The positive integer `n_delay` sets the number of delays used to approximate eac
 | `Observation(site, time, discharge, error_sd)` | A gauge series with one measurement error standard deviation for all observations. Both `discharge` and `error_sd` are in m³/s. |
 | `Target(site, time)` | A prediction request at one site for a vector or range of `DateTime` values. |
 | `condition(model, observations)` | Return a discharge model conditioned on a vector of observations. |
-| `predict(fitted, targets)` | Return a vector of `Prediction` objects for the requested sites and times. |
-| `Prediction(site, time, mean, sd)` | The posterior mean and standard deviation of true discharge at one site and time. |
+| `predict(model, targets)` | Return prior predictions before using any gauge readings. |
+| `predict(fitted, targets)` | Return posterior predictions using the fitted model. |
+| `predict(model, observations, targets)` | Shorthand for `predict(condition(model, observations), targets)`. |
+| `Prediction(site, time, mean, sd)` | The mean and standard deviation of true discharge at one site and time. |
 | `logpdf(model, observations)` | Return the joint log marginal likelihood of the gauge observations, including measurement error. |
 
-For example, compare the model above with one that omits the lateral inflow.
+The model with a uniform lateral inflow assigns a higher probability density to these four observations. To compare forecast accuracy, evaluate predictions against observations withheld from both models.
+
+### Random realizations
+
 
 ```julia
-tributaries = RiverModel([r11, r12, r13], sources[1:2])
-ll = logpdf(tributaries, observations)  # ≈ -36.14
-ll_mixed = logpdf(model, observations)  # ≈ -29.77
+prior_draw = rand(model, targets)
+posterior_draws = rand(fitted, targets, 100)
 ```
 
-The model with a uniform lateral inflow assigns a higher probability density to these four observations. To compare forecast accuracy, evaluate predictions against observations withheld from both models.
 
 ### Prior covariance
 

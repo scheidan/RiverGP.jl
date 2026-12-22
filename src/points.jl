@@ -42,7 +42,7 @@ end
     Prediction(site::Site, time, mean, sd)
     Prediction(; site, time, mean, sd)
 
-Store the posterior mean (`mean`) and standard deviation (`sd`) of true discharge
+Store the prior or posterior mean (`mean`) and standard deviation (`sd`) of true discharge
 at one site and time. Both are in m³/s. The standard deviation excludes
 measurement error in a future gauge reading.
 
