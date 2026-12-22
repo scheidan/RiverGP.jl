@@ -1,5 +1,4 @@
-function positive_parameter(name, value)
-    value isa Real || throw(ArgumentError("$name must be a finite positive number"))
+function positive_parameter(name, value::Real)
     x = Float64(value)
     isfinite(x) && x > 0 || throw(ArgumentError("$name must be finite and positive"))
     return x

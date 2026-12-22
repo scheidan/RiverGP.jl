@@ -1,16 +1,17 @@
-function routed_mean(source::AbstractSource, time, response::SourceResponse)
+routed_mean(mean::Real, time, response::SourceResponse) = response.mass * mean
+
+function routed_mean(mean, time, response::SourceResponse)
     iszero(response.mass) && return 0.0
-    source.mean isa Real && return response.mass * source.mean
     # Approximate ∫ μ(t − u) dG(u) with the same equally weighted delays as the covariance.
     delays = response.delays
-    return response.mass * sum(delay -> source.mean(time - delay), delays) / length(delays)
+    return response.mass * sum(delay -> mean(time - delay), delays) / length(delays)
 end
 
 function prior_mean(kernel, x)
     responses = responses_at(kernel, x)
-    time = only(x.time)
+    time = model_hours(x)
     inflow = sum(eachindex(responses); init=0.0) do i
-        routed_mean(kernel.sources[i], time, responses[i])
+        routed_mean(kernel.sources[i].mean, time, responses[i])
     end
     total = Float64(inflow)
     isfinite(total) || throw(ArgumentError("mean discharge must be finite"))
@@ -93,7 +94,7 @@ end
     predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
 
 Predict true discharge at the sites and times in a vector of [`Target`](@ref)
-objects. Measure time in hours from the same starting point as the readings.
+objects. Specify prediction times as `DateTime` timestamps.
 You can also pass a vector of [`Observation`](@ref) or [`Prediction`](@ref)
 objects to reuse their sites and times. You can call `predict` repeatedly
 with the same posterior.
@@ -107,7 +108,7 @@ For a future gauge reading with independent measurement error, the predicted
 standard deviation is `sqrt(p.sd^2 + error_sd^2)` in m³/s.
 """
 function predict(posterior::RiverPosterior, targets::AbstractVector{<:RiverPoint})
-    xs = [Target(target.site, [t]) for target in targets for t in target.time]
+    xs = [Target(target.site, [t]) for target in targets for t in point_times(target)]
     isempty(xs) && return Prediction[]
     kernel = posterior.kernel
     μ, v = AbstractGPs.mean_and_var(posterior.gp(xs, 0.0))

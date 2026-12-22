@@ -1,14 +1,15 @@
 abstract type AbstractSource end
 
-function source_mean(mean, kernel)
-    kernel isa KernelFunctions.Kernel || throw(ArgumentError("source needs a temporal kernel"))
-    if mean isa Real
-        mean = Float64(mean)
-        isfinite(mean) || throw(ArgumentError("source mean must be finite"))
-    elseif !applicable(mean, 0.0)
-        throw(ArgumentError("source mean must be a number or a function of time"))
-    end
-    return mean
+function source_mean(mean::Real)
+    value = Float64(mean)
+    isfinite(value) || throw(ArgumentError("source mean must be finite"))
+    return value
+end
+
+function source_mean(f)
+    # Callable structs need not subtype Function. Check without evaluating f.
+    applicable(f, 0.0) || throw(MethodError(f, (0.0,)))
+    return f
 end
 
 """
@@ -35,13 +36,13 @@ struct PointSource{S<:Site,M,K<:KernelFunctions.Kernel} <: AbstractSource
     mean::M
     kernel::K
 
-    function PointSource(site::Site, mean, kernel)
-        mean = source_mean(mean, kernel)
+    function PointSource(site::Site, mean, kernel::KernelFunctions.Kernel)
+        mean = source_mean(mean)
         new{typeof(site),typeof(mean),typeof(kernel)}(site, mean, kernel)
     end
 end
 
-PointSource(site::Site, kernel) = PointSource(site, 0.0, kernel)
+PointSource(site::Site, kernel::KernelFunctions.Kernel) = PointSource(site, 0.0, kernel)
 PointSource(; site, mean=0.0, kernel) = PointSource(site, mean, kernel)
 
 Base.show(io::IO, source::PointSource) = print(io, "PointSource(", source.site, ", ", source.mean, ", ", source.kernel, ")")
@@ -69,13 +70,13 @@ struct DiffusiveSource{R<:Reach,M,K<:KernelFunctions.Kernel} <: AbstractSource
     mean::M
     kernel::K
 
-    function DiffusiveSource(reach::Reach, mean, kernel)
-        mean = source_mean(mean, kernel)
+    function DiffusiveSource(reach::Reach, mean, kernel::KernelFunctions.Kernel)
+        mean = source_mean(mean)
         new{typeof(reach),typeof(mean),typeof(kernel)}(reach, mean, kernel)
     end
 end
 
-DiffusiveSource(reach::Reach, kernel) = DiffusiveSource(reach, 0.0, kernel)
+DiffusiveSource(reach::Reach, kernel::KernelFunctions.Kernel) = DiffusiveSource(reach, 0.0, kernel)
 DiffusiveSource(; reach, mean=0.0, kernel) = DiffusiveSource(reach, mean, kernel)
 
 Base.show(io::IO, s::DiffusiveSource) = print(io, "DiffusiveSource(", s.reach, ", ", s.mean, ", ", s.kernel, ")")
@@ -97,6 +98,8 @@ objects and a vector of [`PointSource`](@ref) or [`DiffusiveSource`](@ref) objec
 Both types can occur in the same vector. Each reach must have a unique
 ID and each downstream path must end at an outlet. Use `model[id]` to look up
 a reach or iterate over `model` to visit all reaches.
+
+Source mean functions and kernels receive fractional hours since the Unix epoch.
 
 At each site, the prior mean is the sum of the mean inflows that reach it.
 The model uses the same travel times to calculate the mean and the covariance.
@@ -123,8 +126,8 @@ struct RiverModel{R<:AbstractDict,S<:AbstractVector}
     sources::S
     n_delay::Int
 
-    function RiverModel(reaches::AbstractVector{<:Reach}, sources::AbstractVector{<:AbstractSource}; n_delay=32)
-        n_delay isa Integer && n_delay > 0 || throw(ArgumentError("n_delay must be a positive integer"))
+    function RiverModel(reaches::AbstractVector{<:Reach}, sources::AbstractVector{<:AbstractSource}; n_delay::Integer=32)
+        n_delay > 0 || throw(ArgumentError("n_delay must be positive"))
         by_id = Dict(r.id => r for r in reaches)
         length(by_id) == length(reaches) || throw(ArgumentError("reach IDs must be unique"))
         check_connections(by_id)

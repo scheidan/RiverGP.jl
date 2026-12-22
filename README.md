@@ -26,10 +26,10 @@ r13 (6 km) ──┘   0 km        Gauge B (6 km)     8 km
 ```
 
 We use the four most recent readings to predict discharge at the
-outlet from time 5 through 8 every 15 minutes.
+outlet every 15 minutes from 05:00 through 08:00.
 
 ```julia
-using RiverGP, KernelFunctions
+using Dates, RiverGP, KernelFunctions
 
 # Each reach has its own travel-time model.
 r11 = Reach(:r11; to=nothing, length_km=8, routing=GammaRouting(speed_kmh=4, scale_h=0.5625))
@@ -40,18 +40,22 @@ r13 = Reach(:r13; to=:r11, length_km=6, routing=AdvectionDiffusion(speed_kmh=4, 
 sources = [
     PointSource(Site(r12, 0), 5.0, 2.5^2 * with_lengthscale(ExponentialKernel(), 2.0)),
     PointSource(Site(r13, 0), 3.0, 1.5^2 * with_lengthscale(Matern32Kernel(), 4.0)),
-	DiffusiveSource(r11, 0.5, 0.2^2 * with_lengthscale(ExponentialKernel(), 2.0),
+    DiffusiveSource(r11, 0.5, 0.2^2 * with_lengthscale(ExponentialKernel(), 2.0)),
 ]
 model = RiverModel([r11, r12, r13], sources)
 
 # Gauge B has a measurement error standard deviation of 0.6 m³/s.
 gauge = Site(r11, 6; name="B")
-observations = [Observation(gauge, 2:5, [8.0, 8.1, 8.0, 18.2], 0.6)]
+start = DateTime(2026, 6, 1, 2)
+readings = start:Hour(1):start + Hour(3)
+observations = [Observation(gauge, readings, [8.0, 8.1, 8.0, 18.2], 0.6)]
 outlet = Site(r11, 8)
-targets = [Target(outlet, 5:0.25:8)]
+forecast = last(readings):Minute(15):last(readings) + Hour(3)
+targets = [Target(outlet, forecast)]
 
 fitted = condition(model, observations)
 predictions = predict(fitted, targets)
+first(predictions).time  # DateTime("2026-06-01T05:00:00")
 ```
 
 
@@ -82,16 +86,21 @@ For both source, supply the mean and a temporal covariance kernel must be provid
 
 ### Condition on observations and predict discharge
 
-Measure all times in times from a common starting point. Each gauge and prediction site can have its own sampling times.
+Each gauge and prediction site can have its own sampling times. Pass a vector
+or range of Julia `DateTime` values. Use a consistent time zone across sites
+because `DateTime` has no time zone information.
 
-1. Create one `Observation` per gauge series. Supply observation times and discharges as vectors.
-2. The point of interest for predictions are give by `Target`s.
+1. Create one `Observation` per gauge series, with one discharge value per time.
+2. Create a `Target` for each prediction site and its requested times.
+3. Fit the model with `fitted = condition(model, observations)`.
+4. Call `predict(fitted, targets)` to get the forecasts.
 
-3. Construct covariance matrix and condition on observation: `fitted = condition(model, observations)`
-4. Compute predictios:  `predict(fitted, targets)`
+Each prediction `p` preserves the requested timestamp in `p.time`.
+Its mean `p.mean` and standard deviation `p.sd` are in m³/s.
 
-For each prediction `p`, the fields `p.mean` and `p.sd` describe the
-expected discharge and its uncertainty.
+Routing delays and kernel length scales are always in hours. Source mean
+functions and kernels receive fractional hours since the Unix epoch
+(`DateTime(1970, 1, 1)`).
 
 
 ## API
@@ -105,7 +114,7 @@ You can also pass constructor arguments by name. For example, `Site(reach=r11, k
 | `Reach(id; to, length_km, routing)` | A river segment draining into reach `to`. Use `to=nothing` at an outlet. |
 | `Site(reach, km; name=nothing)` | A location measured in kilometres from the upstream end. The fields `site.reach`, `site.km`, and `site.name` store the reach ID, distance, and optional display name. |
 | `FixedSpeed(; speed_kmh)` | A fixed travel time equal to distance divided by wave speed. |
-| `GammaRouting(; speed_kmh, scale_h)` | Gamma-distributed travel times with scale `scale_h` in times. |
+| `GammaRouting(; speed_kmh, scale_h)` | Gamma-distributed travel times with scale `scale_h` in hours. |
 | `AdvectionDiffusion(; speed_kmh, diffusivity_km2_h)` | Inverse Gaussian travel times with longitudinal diffusivity in km²/h. |
 
 All routing parameters must be finite and positive. Wave speeds are in km/h.
@@ -127,17 +136,18 @@ The positive integer `n_delay` sets the number of delays used to approximate eac
 | Call | Description |
 |---|---|
 | `Observation(site, time, discharge, error_sd)` | A gauge series with one measurement error standard deviation for all observations. Both `discharge` and `error_sd` are in m³/s. |
-| `Target(site, time)` | A prediction request at one site for a vector or range of times in times. |
+| `Target(site, time)` | A prediction request at one site for a vector or range of `DateTime` values. |
 | `condition(model, observations)` | Return a discharge model conditioned on a vector of observations. |
 | `predict(fitted, targets)` | Return a vector of `Prediction` objects for the requested sites and times. |
 | `Prediction(site, time, mean, sd)` | The posterior mean and standard deviation of true discharge at one site and time. |
 | `logpdf(model, observations)` | Return the joint log marginal likelihood of the gauge observations, including measurement error. |
 
-For example, compare the two inflow models using the same gauge observations.
+For example, compare the model above with one that omits the lateral inflow.
 
 ```julia
-ll = logpdf(model, observations)        # ≈ -36.14
-ll_mixed = logpdf(mixed, observations)  # ≈ -29.77
+tributaries = RiverModel([r11, r12, r13], sources[1:2])
+ll = logpdf(tributaries, observations)  # ≈ -36.14
+ll_mixed = logpdf(model, observations)  # ≈ -29.77
 ```
 
 The model with a uniform lateral inflow assigns a higher probability density to these four observations. To compare forecast accuracy, evaluate predictions against observations withheld from both models.
@@ -146,12 +156,12 @@ The model with a uniform lateral inflow assigns a higher probability density to 
 
 `RiverGP.RiverKernel(model)` returns the prior covariance kernel. It works with `KernelFunctions.jl` and `AbstractGPs.jl`.
 
-Use one time per target when evaluating the kernel. The following example calculates the covariance between gauge B at time 5 and the outlet at time 6.5, then builds the covariance matrix for both sites and times.
+Use one time per target when evaluating the kernel. This example calculates the covariance between gauge B at 05:00 and the outlet at 06:30, then builds the covariance matrix for both sites and times.
 
 ```julia
 k = RiverGP.RiverKernel(model)
-a = Target(gauge, [5.0])
-b = Target(outlet, [6.5])
+a = Target(gauge, [last(readings)])
+b = Target(outlet, [last(readings) + Minute(90)])
 covariance = k(a, b)
 K = kernelmatrix(k, [a, b])
 ```

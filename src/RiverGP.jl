@@ -4,12 +4,14 @@ regression. Define the reaches and inflows with [`RiverModel`](@ref), incorporat
 gauge readings with [`condition`](@ref), and estimate discharge at the sites and
 times of interest with [`predict`](@ref).
 
-Measure distance in kilometres downstream from the start of each reach and
-time in hours from a common starting point. Express discharge in m³/s.
+Use `DateTime` timestamps for observations and predictions. Measure
+distance in kilometres downstream from the start of each reach, wave speed
+in km/h and discharge in m³/s.
 """
 module RiverGP
 
 import AbstractGPs
+using Dates: DateTime, datetime2unix
 import Distributions: logpdf
 using Distributions: Gamma, InverseGaussian, quantile
 import KernelFunctions

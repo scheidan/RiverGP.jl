@@ -16,9 +16,8 @@ struct Reach{I,T}
     length_km::Float64
     routing::ReachRouting
 
-    function Reach(id; to, length_km, routing)
+    function Reach(id; to, length_km, routing::ReachRouting)
         (ismissing(id) || isnothing(id)) && throw(ArgumentError("reach ID must be present"))
-        routing isa ReachRouting || throw(ArgumentError("invalid routing model on reach $id"))
         downstream = coalesce(to, nothing)
         new{typeof(id),typeof(downstream)}(id, downstream, positive_parameter(:length_km, length_km), routing)
     end
@@ -66,8 +65,8 @@ struct Site{I}
     km::Float64
     name::Union{String,Nothing}
 
-    function Site(r::Reach, km; name::Union{AbstractString,Symbol,Nothing}=nothing)
-        km isa Real && 0 <= km <= r.length_km ||
+    function Site(r::Reach, km::Real; name::Union{AbstractString,Symbol,Nothing}=nothing)
+        0 <= km <= r.length_km ||
             throw(ArgumentError("position $km on reach $(r.id) must be in [0, $(r.length_km)] km"))
         label = isnothing(name) ? nothing : String(name)
         new{typeof(r.id)}(r.id, iszero(km) ? 0.0 : Float64(km), label)

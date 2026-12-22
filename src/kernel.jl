@@ -85,7 +85,7 @@ function source_covariance(kernel, ta, tb, a::SourceResponse, b::SourceResponse)
 end
 
 function (k::RiverKernel)(a::RiverPoint, b::RiverPoint)
-    ta, tb = only(a.time), only(b.time)
+    ta, tb = model_hours(a), model_hours(b)
     da, db = responses_at(k, a), responses_at(k, b)
     return sum(eachindex(k.sources); init=0.0) do i
         source_covariance(k.sources[i].kernel, ta, tb, da[i], db[i])
