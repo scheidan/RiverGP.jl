@@ -10,14 +10,6 @@ in km/h and discharge in m³/s.
 """
 module RiverGP
 
-import AbstractGPs
-using Dates: DateTime, datetime2unix
-import Distributions: logpdf
-using Distributions: Gamma, InverseGaussian, quantile
-import KernelFunctions
-using LinearAlgebra: I, Symmetric, cholesky, diag, issuccess
-using Random: AbstractRNG, default_rng
-
 export Reach, Site, PointSource, DiffusiveSource, Observation, Target, Prediction
 export FixedSpeed, GammaRouting, AdvectionDiffusion, RiverModel
 export logpdf, condition, predict

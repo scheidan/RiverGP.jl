@@ -1,3 +1,6 @@
+import AbstractGPs
+import Distributions: logpdf
+
 routed_mean(mean::Real, time, response::SourceResponse) = response.mass * mean
 
 function routed_mean(mean, time, response::SourceResponse)

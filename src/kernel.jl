@@ -1,3 +1,5 @@
+import KernelFunctions
+
 # A point inflow has unit mass. A uniform inflow has mass equal to the
 # contributing length in kilometres. Delays within a response have equal weight.
 struct SourceResponse

@@ -1,3 +1,5 @@
+using Distributions: Gamma, InverseGaussian, quantile
+
 function positive_parameter(name, value::Real)
     x = Float64(value)
     x > 0 || throw(ArgumentError("$name must be positive"))

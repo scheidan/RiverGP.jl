@@ -1,3 +1,8 @@
+import AbstractGPs
+using Dates: DateTime
+using LinearAlgebra: I, Symmetric, cholesky, diag, issuccess
+using Random: AbstractRNG, default_rng
+
 # Fixed-speed routing can give distinct targets the same discharge. Only
 # retry with a small diagonal adjustment if the covariance is singular.
 function discharge_factor(C)
